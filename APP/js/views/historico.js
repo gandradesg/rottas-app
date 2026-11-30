@@ -7,6 +7,7 @@ import { navigate } from '../router.js';
 import { TIPO_ATIVIDADE } from '../config.js';
 import { exportAtividadesExcel } from '../exports.js';
 import { periodoFiltro, aplicarPeriodo, isoDia } from '../components/periodo.js';
+import { seletorPessoas, carregarGruposAgenda, tagParticipacao } from '../components/seletor-pessoas.js';
 
 export async function historicoView(_params, app) {
   // Visão de EQUIPE para todos os papéis admin (gestor, master, superintendente,
@@ -70,11 +71,13 @@ export async function historicoView(_params, app) {
   // Período: atalhos + Semana/Mês navegáveis (‹ ›) + De → Até (componente compartilhado)
   const per = periodoFiltro({ inicial: filters.periodoV || { modo: filters.periodo }, aoMudar: () => reload() });
 
-  let gerenteSel = null;
-  if (isTeamView) {
-    gerenteSel = el('select', { class: 'select' }, el('option', { value: 'todos' }, 'Todos os gerentes'));
-    // populado depois com profiles
-  }
+  // Filtro de VÁRIAS pessoas com atalhos de grupo (grupos de agenda).
+  //  - equipe (liderança): nada marcado = todos do escopo;
+  //  - gerente/supervisor que está num grupo: nada marcado = só as minhas; pode
+  //    marcar o grupo ou colegas para ver o histórico deles (regra v68).
+  let pessoasSel = null;
+  let nomesPorId = new Map();
+  const seletorWrap = el('div', {});
 
   const buscaInput = el('input', { class: 'input', type: 'search', placeholder: 'Buscar (cliente, imobiliária, observações...)' });
 
@@ -110,7 +113,7 @@ export async function historicoView(_params, app) {
     tipoSel,
     subFilterWrap,
   ];
-  if (gerenteSel) filterItems.push(gerenteSel);
+  filterItems.push(seletorWrap);
   filterItems.push(buscaInput);
   filterBar.append(...filterItems);
   content.appendChild(filterBar);
@@ -137,9 +140,26 @@ export async function historicoView(_params, app) {
 
   // Carrega gerentes para o filtro (RLS escopa: superintendente vê os do seu
   // estado, gestor_regional os da sua cidade, gestor/master todos).
-  if (isTeamView) {
-    const gerentes = await pessoasComAgenda();
-    (gerentes || []).forEach(g => gerenteSel.appendChild(el('option', { value: g.id }, g.rotulo)));
+  {
+    const { grupos, nomes } = await carregarGruposAgenda(supabase, runQuery);
+    nomesPorId = nomes;
+    let pessoas = [];
+    if (isTeamView) {
+      pessoas = ((await pessoasComAgenda()) || []).map(g => ({ id: g.id, rotulo: g.rotulo }));
+      pessoas.forEach(p => { if (!nomesPorId.has(p.id)) nomesPorId.set(p.id, p.rotulo.replace(/\s*\(.*\)$/, '')); });
+    } else if (grupos.length) {
+      const ids = new Set(grupos.flatMap(g => g.membros));
+      pessoas = [...ids].map(id => ({ id, rotulo: id === state.user.id ? (nomes.get(id) || 'Eu') + ' (você)' : (nomes.get(id) || '—') }))
+        .sort((a, b) => a.rotulo.localeCompare(b.rotulo, 'pt-BR'));
+    }
+    if (pessoas.length) {
+      pessoasSel = seletorPessoas({
+        pessoas, grupos,
+        rotuloTodos: isTeamView ? 'Todos os gerentes' : 'Só as minhas atividades',
+        aoAplicar: () => reload(),
+      });
+      seletorWrap.appendChild(pessoasSel.el);
+    }
   }
 
   let allData = [];
@@ -150,11 +170,13 @@ export async function historicoView(_params, app) {
 
     // Exclui visitas do histórico operacional (visitas só aparecem em /visitas)
     let q = supabase.from('atividades').select('*, profiles!atividades_gerente_id_fkey(nome, email)').eq('cancelada', false).neq('tipo', 'visita').order('created_at', { ascending: false });
-    if (!isTeamView) q = q.eq('gerente_id', state.user.id);
+    // Pessoas: as que registraram OU participaram (agenda compartilhada).
+    const sel = pessoasSel ? [...pessoasSel.selecionados()] : [];
+    const ids = sel.length ? sel : (isTeamView ? [] : [state.user.id]);
+    if (ids.length) q = q.or(`gerente_id.in.(${ids.join(',')}),participantes.ov.{${ids.join(',')}}`);
     // Relatório da equipe não mostra dados de contas de teste (o próprio testador
-    // vê os dele na sua visão individual)
-    if (isTeamView && !state.profile?.conta_teste) q = q.or('teste.is.null,teste.eq.false'); // null-safe (exclui só teste=true)
-    if (isTeamView && filters.gerente !== 'todos') q = q.eq('gerente_id', filters.gerente);
+    // vê os dele na sua visão individual). "not is true" = inclui null e false.
+    if (isTeamView && !state.profile?.conta_teste) q = q.not('teste', 'is', true);
     if (filters.tipo !== 'todos') q = q.eq('tipo', filters.tipo);
     // Subfiltros contextuais
     if (filters.tipo === 'atendimento' && filters.termometro !== 'todos') q = q.eq('termometro', filters.termometro);
@@ -195,7 +217,7 @@ export async function historicoView(_params, app) {
       list.appendChild(el('div', { class: 'card p-8 text-center text-sm text-fg-muted' }, 'Nenhuma atividade encontrada com os filtros atuais.'));
       return;
     }
-    filtered.forEach(a => list.appendChild(historyRow(a)));
+    filtered.forEach(a => list.appendChild(historyRow(a, nomesPorId)));
   }
 
   async function doExport() {
@@ -217,7 +239,7 @@ export async function historicoView(_params, app) {
     renderSubFilter();
     reload();
   });
-  if (gerenteSel) gerenteSel.addEventListener('change', () => { filters.gerente = gerenteSel.value; reload(); });
+
   let searchTimer;
   buscaInput.addEventListener('input', () => {
     clearTimeout(searchTimer);
@@ -231,8 +253,9 @@ export async function historicoView(_params, app) {
   reload();
 }
 
-function historyRow(a) {
-  const gerenteName = a.profiles?.nome || '';
+function historyRow(a, nomes) {
+  const gerenteName = a.profiles?.nome || (nomes && nomes.get(a.gerente_id)) || '';
+  const part = tagParticipacao(a, nomes);
   const t = TIPO_ATIVIDADE[a.tipo];
   const date = fmt.dateTime(a.registrado_em || a.created_at);
   const numTag = a.numero_sequencial ? `#${a.numero_sequencial} ` : '';
@@ -281,6 +304,9 @@ function historyRow(a) {
         el('div', { class: 'flex items-center gap-1.5 flex-wrap mb-1' },
           ...chips.map(c => el('span', { class: `chip ${c.cls}` }, c.label)),
           gerenteName && el('span', { class: 'chip' }, gerenteName),
+          part && el('span', { class: 'chip ' + (part.participou ? 'chip-green' : 'chip-orange'), title: part.participou ? 'Quem registrou também estava presente' : 'Registrou para os colegas, sem estar presente' },
+            part.participou ? 'Participou' : 'Não participou'),
+          part && part.outros.length ? el('span', { class: 'chip chip-purple', title: 'Participantes' }, '👥 ' + part.outros.map(n => n.split(' ')[0]).join(', ')) : null,
         ),
         ...lines.map(l => el('div', { class: 'text-xs text-fg-muted' }, l)),
         a.observacoes && el('div', { class: 'text-xs text-fg-muted mt-1 line-clamp-2 italic' }, '"' + a.observacoes + '"'),

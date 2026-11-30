@@ -8,6 +8,7 @@ import { TIPO_ATIVIDADE, ESTADOS_BR } from '../config.js';
 import { exportAtividadesExcel, exportElementPNG } from '../exports.js';
 import { aplicarEdicao, rejeitarEdicao, excluirAtividade, FIELD_LABELS } from '../activity-actions.js';
 import { periodoFiltro, aplicarPeriodo } from '../components/periodo.js';
+import { seletorPessoas, carregarGruposAgenda, tagParticipacao } from '../components/seletor-pessoas.js';
 
 export async function painelGestorView(_params, app) {
   const filters = {
@@ -69,11 +70,14 @@ export async function painelGestorView(_params, app) {
   state.empreendimentos.forEach(e => empSel.appendChild(el('option', { value: e.nome }, e.nome)));
   const imobSel = el('select', { class: 'select', 'aria-label': 'Imobiliária' }, el('option', { value: 'todas' }, 'Todas imobiliárias'));
   state.imobiliarias.forEach(i => imobSel.appendChild(el('option', { value: i.nome }, i.nome)));
-  const gerSel = el('select', { class: 'select', 'aria-label': 'Gerente' }, el('option', { value: 'todos' }, 'Todos gerentes'));
+  // Filtro de VÁRIAS pessoas com atalhos de grupo (preenchido após carregar).
+  const gerSelWrap = el('div', { class: 'min-w-0' });
+  let pessoasSel = null;
+  let nomesPorId = new Map();
   const estSel = el('select', { class: 'select', 'aria-label': 'Estado' }, el('option', { value: 'todos' }, 'Todos estados'));
   ESTADOS_BR.forEach(uf => estSel.appendChild(el('option', { value: uf }, uf)));
 
-  filterBar.append(empSel, imobSel, gerSel, estSel);
+  filterBar.append(empSel, imobSel, gerSelWrap, estSel);
   content.appendChild(filterBar);
   content.appendChild(per.bloco);   // Dia | Semana | Mês | Período | Tudo + ‹ › (igual à Agenda)
 
@@ -90,16 +94,27 @@ export async function painelGestorView(_params, app) {
   // em vez de a tela inteira ficar em branco pra sempre.
   // Gerentes, supervisores e Gerentes de Produto do escopo
   const gerentes = await pessoasComAgenda();
-  (gerentes || []).forEach(g => gerSel.appendChild(el('option', { value: g.id }, g.rotulo)));
+  const { grupos: gruposAgenda, nomes } = await carregarGruposAgenda(supabase, runQuery);
+  nomesPorId = nomes;
+  (gerentes || []).forEach(g => { if (!nomesPorId.has(g.id)) nomesPorId.set(g.id, g.nome); });
+  pessoasSel = seletorPessoas({
+    pessoas: (gerentes || []).map(g => ({ id: g.id, rotulo: g.rotulo })),
+    grupos: gruposAgenda,
+    rotuloTodos: 'Todos gerentes',
+    aoAplicar: () => reload(),
+  });
+  gerSelWrap.appendChild(pessoasSel.el);
 
   let baseAtividades = [];
 
   async function reload() {
     // Exclui tipo='visita' (exclusiva da Recepção Rottas — não aparece no painel)
-    let q = supabase.from('atividades').select('*, profiles!atividades_gerente_id_fkey(nome, email, cidade, estado)').eq('cancelada', false).neq('tipo', 'visita').or('teste.is.null,teste.eq.false').order('created_at', { ascending: false });
+    let q = supabase.from('atividades').select('*, profiles!atividades_gerente_id_fkey(nome, email, cidade, estado)').eq('cancelada', false).neq('tipo', 'visita').not('teste', 'is', true).order('created_at', { ascending: false });
     q = aplicarPeriodo(q, per.intervalo());   // início E fim (semana, mês, De → Até)
     if (filters.empreendimento !== 'todos') q = q.or(`empreendimento.eq.${filters.empreendimento},produto.eq.${filters.empreendimento}`);
-    if (filters.gerente !== 'todos') q = q.eq('gerente_id', filters.gerente);
+    // Pessoas marcadas: o que registraram OU de que participaram (agenda compartilhada)
+    const ids = pessoasSel ? [...pessoasSel.selecionados()] : [];
+    if (ids.length) q = q.or(`gerente_id.in.(${ids.join(',')}),participantes.ov.{${ids.join(',')}}`);
 
     const qFinal = q.limit(2000);
     const { data, error } = await runQuery(() => qFinal, { ms: 8000, label: 'painel' });
@@ -527,7 +542,7 @@ export async function painelGestorView(_params, app) {
           ),
           el('button', {
             class: 'btn btn-ghost btn-sm',
-            onclick: () => { filters.gerente = g.id; gerSel.value = g.id; reload(); }
+            onclick: () => { if (pessoasSel) pessoasSel.definir([g.id]); reload(); }
           }, 'Filtrar'),
         ),
         el('div', { class: 'grid grid-cols-5 gap-2 text-center' },
@@ -788,6 +803,7 @@ export async function painelGestorView(_params, app) {
             el('span', { class: `chip chip-${a.tipo === 'checkin' ? 'blue' : a.tipo === 'atendimento' ? 'purple' : a.tipo === 'proposta' ? (a.reserva ? 'green' : 'yellow') : 'green'}` },
               a.reserva && a.tipo==='proposta' ? 'Reserva' : t.label),
             a.profiles?.nome && el('span', { class: 'chip chip-orange' }, a.profiles.nome),
+            (() => { const p = tagParticipacao(a, nomesPorId); return p ? el('span', { class: 'chip ' + (p.participou ? 'chip-green' : 'chip-orange'), title: p.outros.length ? 'Participantes: ' + p.outros.join(', ') : '' }, p.participou ? 'Participou' : 'Não participou') : null; })(),
             detail && el('span', { class: 'text-xs text-fg-muted truncate' }, detail),
           ),
         ),
@@ -820,7 +836,7 @@ export async function painelGestorView(_params, app) {
   // Listeners
   empSel.addEventListener('change', () => { filters.empreendimento = empSel.value; reload(); });
   imobSel.addEventListener('change', () => { filters.imobiliaria = imobSel.value; reload(); });
-  gerSel.addEventListener('change', () => { filters.gerente = gerSel.value; reload(); });
+
   estSel.addEventListener('change', () => { filters.estado = estSel.value; reload(); });
   let buscaTimer;
   buscaInput.addEventListener('input', () => {
