@@ -226,11 +226,11 @@ export async function agendaFormView(params, app) {
         field('Imobiliária', creatableSelect({
           name: 'imobiliaria', items: getScopedImobiliarias(), value: initial?.imobiliaria,
           allowAdd: true, onAdd: addImobiliaria,
-        })),
+        }), { required: true }),
         field('Motivo da visita', creatableSelect({
           name: 'motivo_visita', items: state.motivosVisita, value: initial?.motivo_visita,
           allowAdd: true, onAdd: addMotivoVisita,
-        })),
+        }), { required: true }),
       );
     } else if (chosenTipo === 'atendimento') {
       // ATENDIMENTO: Local da visita → Imobiliária → Corretor → Cliente
@@ -505,6 +505,14 @@ export async function agendaFormView(params, app) {
     // Lista de presentes (criação = multi; edição = 1)
     const presentes = [...selecionados];
     if (!presentes.length) { toast('Selecione quem estará presente', 'error'); return; }
+    // CHECK-IN: Imobiliária e Motivo da visita são obrigatórios
+    if (chosenTipo === 'checkin') {
+      const fdc = new FormData(form);
+      const faltam = [];
+      if (!(fdc.get('imobiliaria') || '').toString().trim()) faltam.push('a Imobiliária');
+      if (!(fdc.get('motivo_visita') || '').toString().trim()) faltam.push('o Motivo da visita');
+      if (faltam.length) { toast('Preencha ' + faltam.join(' e ') + '.', 'error', 5000); return; }
+    }
     // Edição: mudou quem está no compromisso?
     const mudouPessoas = !!id && (presentes.length !== presentesIniciais.length || presentes.some(p => !presentesIniciais.includes(p)));
     // A liderança é CONVIDADA para a agenda de alguém da equipe — sozinha, ninguém
