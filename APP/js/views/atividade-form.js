@@ -410,14 +410,14 @@ export async function atividadeFormView(params, app) {
     }
   }
 
-  // Gerente editando a própria atividade: pode editar TODOS os campos, mas o
-  // resultado vai para aprovação do gestor (os dados só mudam após aprovado).
+  // Gerente editando a própria atividade: edita TODOS os campos DIRETO (sem
+  // aprovação desde a v1.9.93). Cada alteração fica no histórico de edições.
   const gerenteEditandoPropria = !!id && !isAdmin() && initial?.gerente_id === state.user.id;
 
   const form = el('form', { class: 'flex flex-col gap-4' });
 
-  // Aviso de que a edição precisará de aprovação
-  if (gerenteEditandoPropria) {
+  // (v1.9.93) Edição sem aprovação: aviso removido.
+  if (false) {
     form.appendChild(el('div', {
       class: 'card p-3 border-2 flex items-start gap-2 text-sm',
       style: { borderColor: '#F59E0B', background: 'rgba(245,158,11,0.08)' }
@@ -1091,14 +1091,14 @@ export async function atividadeFormView(params, app) {
       // para aprovação do gestor (a atividade só muda quando ele aprovar).
       if (gerenteEditandoPropria) {
         const { depois } = buildDiff(initial, payload);
-        const LIVRES = ['reserva', 'termometro', 'observacoes'];
-        const diretas = {};
-        for (const k of LIVRES) {
-          if (k in depois) { diretas[k] = depois[k]; delete depois[k]; }
-        }
+        // v1.9.93: sem alçada de aprovação — TUDO é aplicado direto e auditado.
+        const diretas = { ...depois };
+        for (const k of Object.keys(depois)) delete depois[k];
         let aplicouDireto = false;
         if (Object.keys(diretas).length) {
-          const patch = { ...diretas, updated_at: new Date().toISOString() };
+          const patch = { ...diretas, updated_at: new Date().toISOString(),
+            // limpa qualquer solicitação antiga de edição que tenha ficado pendente
+            solicita_edicao: false, edicao_solicitada_em: null, edicao_solicitada_por: null, edicao_pendente: null };
           if ('reserva' in diretas && payload.reserva_data) patch.reserva_data = payload.reserva_data;
           const { data: dd, error: dErr } = await supabase.from('atividades').update(patch).eq('id', id).select();
           if (dErr) throw dErr;

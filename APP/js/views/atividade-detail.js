@@ -38,11 +38,13 @@ export async function atividadeDetailView(params, app) {
   // Admin (gestor/master/superintendente/regional) edita direto.
   // Só gerente/supervisor edita com aprovação do gestor.
   const canFullEdit = userIsAdmin;
-  const canRequestEdit = isOwner && !userIsAdmin && !a.solicita_edicao;
+  // v1.9.93: o dono edita direto (sem aprovação); fica no histórico de edições.
+  const canRequestEdit = isOwner && !userIsAdmin;
   const canApproveEdit = userIsAdmin && !isOwner && a.solicita_edicao;
-  const canApproveDeletion = userIsGestor && a.solicita_exclusao;
+  // Exclusão: única alçada que continua — só o MASTER aprova/exclui.
+  const canApproveDeletion = isMaster() && a.solicita_exclusao;
   const canRequestDeletion = isOwner && !a.solicita_exclusao;
-  const canHardDelete = userIsGestor;
+  const canHardDelete = isMaster();
 
   const rows = [];
   function addRow(label, value, extra) {
@@ -391,11 +393,11 @@ export async function atividadeDetailView(params, app) {
     extrasSection,
 
     // Botão de edição. Gerente: vai para aprovação. Gestor/Master: edita direto.
-    (canFullEdit || canRequestEdit) && !a.solicita_edicao && el('button', {
+    (canFullEdit || canRequestEdit) && el('button', {
       class: 'btn btn-secondary',
       onclick: () => navigate(`/atividade/${a.id}/editar/${a.tipo}`)
     }, icon('edit', 16),
-      canRequestEdit ? 'Editar (requer aprovação)' : 'Editar atividade'
+      'Editar atividade'
     ),
 
     // Aprovador: aplicar a edição proposta
@@ -474,7 +476,7 @@ export async function atividadeDetailView(params, app) {
       onclick: async () => {
         const r = await motivoModal({
           title: 'Solicitar exclusão?',
-          message: 'A atividade só será removida após aprovação de um Gestor. Você pode cancelar a solicitação a qualquer momento.',
+          message: 'A atividade só será removida após aprovação do Master. Você pode cancelar a solicitação a qualquer momento.',
           label: 'Motivo da exclusão',
           placeholder: 'Ex.: registrei em duplicidade, visita não aconteceu, imobiliária errada…',
           confirmLabel: 'Solicitar exclusão',
@@ -487,7 +489,7 @@ export async function atividadeDetailView(params, app) {
           motivo_exclusao: r.motivo,
         }).eq('id', a.id).select();
         if (error) { toast(error.message, 'error'); return; }
-        toast('Solicitação enviada para o Gestor', 'success');
+        toast('Solicitação enviada para o Master', 'success');
         location.reload();
       }
     }, '⏳ Solicitar exclusão'),

@@ -1,5 +1,5 @@
 // Configuração da aplicação
-export const APP_VERSION = '1.9.92';
+export const APP_VERSION = '1.9.93';
 // Chave PÚBLICA das notificações (Web Push / VAPID). A privada fica só no servidor.
 export const VAPID_PUBLIC_KEY = 'BO22zL2uJeDKP1HlBVb3lC6rWpwNGz2clZyG6KlYZUqyRxP0IoyYh1gkgKnL9QQrFqkwkacvlUOCM7rFxeD93k4';
 export const APP_BUILD_DATE = '2026-07-10';
@@ -7,6 +7,14 @@ export const APP_BUILD_DATE = '2026-07-10';
 // Histórico curado: uma entrada por dia, só com as mudanças relevantes.
 // (O detalhe técnico de cada micro-versão fica no Git; aqui é a visão de produto.)
 export const CHANGELOG = [
+  {
+    version: '1.9.93',
+    date: '03/12/2026',
+    changes: [
+      'EDIÇÃO SEM APROVAÇÃO: quem registrou a atividade edita direto, sem passar pelo gestor. Cada alteração continua registrada no histórico de edições (antes → depois, quem e quando)',
+      'EXCLUSÃO: continua com aprovação, agora só do Master. O gerente solicita (com o motivo) e o Master aprova ou rejeita',
+    ],
+  },
   {
     version: '1.9.92',
     date: '03/12/2026',

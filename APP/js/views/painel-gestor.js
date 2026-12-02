@@ -7,6 +7,7 @@ import { navigate } from '../router.js';
 import { TIPO_ATIVIDADE, ESTADOS_BR } from '../config.js';
 import { exportAtividadesExcel, exportElementPNG } from '../exports.js';
 import { aplicarEdicao, rejeitarEdicao, excluirAtividade, FIELD_LABELS } from '../activity-actions.js';
+import { isMaster } from '../auth.js';
 import { periodoFiltro, aplicarPeriodo } from '../components/periodo.js';
 import { seletorPessoas, carregarGruposAgenda, tagParticipacao } from '../components/seletor-pessoas.js';
 
@@ -304,7 +305,7 @@ export async function painelGestorView(_params, app) {
     const edicoes = all.filter(p => p.solicita_edicao);
     const exclusoes = all.filter(p => p.solicita_exclusao);
     dash.appendChild(el('div', { class: 'card p-3 gradient-rottas-soft text-sm font-semibold' },
-      `⏳ ${all.length} solicitação${all.length !== 1 ? 'ões' : ''} aguardando sua aprovação`));
+      `⏳ ${all.length} solicitação${all.length !== 1 ? 'ões' : ''} aguardando ${isMaster() ? 'sua aprovação' : 'aprovação do Master'}`));
 
     // ===== EDIÇÕES =====
     if (edicoes.length) {
@@ -365,13 +366,14 @@ export async function painelGestorView(_params, app) {
         ),
         el('div', { class: 'flex gap-2' },
           el('button', { class: 'btn btn-secondary btn-sm flex-1', onclick: () => navigate(`/atividade/${p.id}`) }, 'Ver detalhes'),
-          el('button', { class: 'btn btn-danger btn-sm', onclick: async () => {
+          !isMaster() ? el('span', { class: 'text-xs text-fg-muted self-center' }, 'Aguardando o Master') : null,
+          isMaster() && el('button', { class: 'btn btn-danger btn-sm', onclick: async () => {
             if (!confirm('Aprovar exclusão? A atividade fica no histórico de exclusões.')) return;
             const r = await excluirAtividade(p);
             if (!r.ok) { toast(r.error, 'error', 6000); return; }
             toast('✓ Excluída (mantida no histórico)', 'success'); renderAprovacoes();
           } }, '✓ Aprovar'),
-          el('button', { class: 'btn btn-ghost btn-sm', onclick: async () => {
+          isMaster() && el('button', { class: 'btn btn-ghost btn-sm', onclick: async () => {
             const { data, error } = await supabase.from('atividades').update({
               solicita_exclusao: false, exclusao_solicitada_em: null, exclusao_solicitada_por: null, motivo_exclusao: null
             }).eq('id', p.id).select();
