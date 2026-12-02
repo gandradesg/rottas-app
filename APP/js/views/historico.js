@@ -28,11 +28,13 @@ export async function historicoView(_params, app) {
     busca: '',
   };
 
+  let presetPessoas = null; // pessoas vindas do Início (visão Equipe)
   // Preset vindo dos cards de KPI da home (abrir já filtrado por tipo/período).
   try {
     const preset = JSON.parse(localStorage.getItem('historico-preset') || 'null');
     if (preset) {
       localStorage.removeItem('historico-preset');
+      if (Array.isArray(preset.pessoas) && preset.pessoas.length) presetPessoas = preset.pessoas;
       if (preset.tipo) filters.tipo = preset.tipo;
       // Períodos da home (dia/semana/mes/geral) → períodos do histórico
       // O Início conta "Semana" = últimos 7 dias e "Mês" = últimos 30 dias. Para o
@@ -159,6 +161,8 @@ export async function historicoView(_params, app) {
         aoAplicar: () => reload(),
       });
       seletorWrap.appendChild(pessoasSel.el);
+      // Vindo do Início na visão "Equipe": já abre com as mesmas pessoas
+      if (presetPessoas) pessoasSel.definir(presetPessoas.filter(pid => pessoas.some(p => p.id === pid)));
     }
   }
 

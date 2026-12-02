@@ -4,6 +4,8 @@ import { state, supabase, q as runQuery, getScopedImobiliarias, getScopedGerente
 import { shell, cartaoErroCarga } from './shell.js';
 import { navigate } from '../router.js';
 import { TIPO_ATIVIDADE } from '../config.js';
+import { seletorPessoas, carregarGruposAgenda, tagParticipacao } from '../components/seletor-pessoas.js';
+const ESCOPO_KEY = 'home-gerente-escopo';
 
 const PERIOD_KEY = 'home-gerente-periodo';
 
@@ -54,6 +56,45 @@ export async function homeGerenteView(_params, app) {
   paintPills();
   content.appendChild(periodPills);
 
+  // MEUS REGISTROS × EQUIPE (grupos de agenda). Só aparece para quem está
+  // num grupo. Na Equipe dá para escolher pessoas ou atalhos de grupo.
+  let escopo = localStorage.getItem(ESCOPO_KEY) === 'equipe' ? 'equipe' : 'meus';
+  let equipeIds = [];          // todos os integrantes dos meus grupos
+  let nomesPorId = new Map();
+  let pessoasSel = null;
+  const escopoBox = el('div', { class: 'flex flex-col gap-2' });
+  escopoBox.style.display = 'none';
+  content.appendChild(escopoBox);
+  function paintEscopo() {
+    escopoBox.innerHTML = '';
+    const bt = (id, txt) => el('button', {
+      class: 'btn btn-sm flex-1 ' + (escopo === id ? 'btn-primary' : 'btn-ghost'),
+      onclick: () => { escopo = id; try { localStorage.setItem(ESCOPO_KEY, id); } catch (e) {} paintEscopo(); load(); },
+    }, txt);
+    escopoBox.appendChild(el('div', { class: 'flex gap-1.5' }, bt('meus', '👤 Meus registros'), bt('equipe', '👥 Equipe')));
+    if (escopo === 'equipe' && pessoasSel) escopoBox.appendChild(pessoasSel.el);
+  }
+  function idsDoEscopo() {
+    if (escopo !== 'equipe' || !equipeIds.length) return [state.user.id];
+    const sel = pessoasSel ? [...pessoasSel.selecionados()] : [];
+    return sel.length ? sel : equipeIds;
+  }
+  const gruposProntos = (async () => {
+    try {
+      const { grupos, nomes } = await carregarGruposAgenda(supabase, runQuery);
+      nomesPorId = nomes;
+      // Só os grupos de que EU participo (o Master vê todos, mas aqui é "minha equipe")
+      const meus = grupos.filter(g => g.membros.includes(state.user.id));
+      equipeIds = [...new Set(meus.flatMap(g => g.membros))];
+      if (equipeIds.length < 2) { equipeIds = []; escopo = 'meus'; return; }
+      const pessoas = equipeIds.map(id => ({ id, rotulo: id === state.user.id ? (nomes.get(id) || 'Eu') + ' (você)' : (nomes.get(id) || '—') }))
+        .sort((a, b) => a.rotulo.localeCompare(b.rotulo, 'pt-BR'));
+      pessoasSel = seletorPessoas({ pessoas, grupos: meus, rotuloTodos: 'Toda a equipe', aoAplicar: () => load() });
+      escopoBox.style.display = '';
+      paintEscopo();
+    } catch (e) { equipeIds = []; escopo = 'meus'; }
+  })();
+
   // Título da seção (muda com período)
   const sectionTitle = el('h2', { class: 'text-xs font-bold uppercase text-fg-subtle tracking-wider mb-2' });
   function updateSectionTitle() {
@@ -64,7 +105,8 @@ export async function homeGerenteView(_params, app) {
 
   // Abre o Histórico já filtrado por tipo (e no período atual da home)
   function abrirHistorico(tipo) {
-    try { localStorage.setItem('historico-preset', JSON.stringify({ tipo, periodo })); } catch (e) {}
+    const pessoas = escopo === 'equipe' ? idsDoEscopo() : null;
+    try { localStorage.setItem('historico-preset', JSON.stringify({ tipo, periodo, pessoas })); } catch (e) {}
     navigate('/historico');
   }
 
@@ -278,18 +320,22 @@ export async function homeGerenteView(_params, app) {
   // Carrega conforme o período
   async function load() {
     feedList.innerHTML = '<div class="skeleton h-16"></div>';
-    // Conta as próprias atividades E aquelas em que sou participante (agenda em
-    // grupo: um check-in feito por um colega presente também conta pra mim).
+    await gruposProntos;
+    // Conta as atividades registradas pelas pessoas do escopo E aquelas em que
+    // elas são participantes (agenda em grupo: um check-in feito por um colega
+    // presente também conta).
+    const ids = idsDoEscopo();
+    const equipe = escopo === 'equipe' && equipeIds.length > 0;
     let q = supabase
       .from('atividades')
-      .select('*')
-      .or(`gerente_id.eq.${state.user.id},participantes.cs.{${state.user.id}}`)
+      .select('*, profiles!atividades_gerente_id_fkey(nome)')
+      .or(`gerente_id.in.(${ids.join(',')}),participantes.ov.{${ids.join(',')}}`)
       .eq('cancelada', false)
       .neq('tipo', 'visita')
       .order('created_at', { ascending: false });
     // Se NÃO for conta de teste, esconde dados de teste (que um colega de teste
     // pudesse ter incluído). A conta de teste vê os próprios registros normalmente.
-    if (!state.profile?.conta_teste) q = q.or('teste.is.null,teste.eq.false'); // null-safe (exclui só teste=true)
+    if (!state.profile?.conta_teste) q = q.not('teste', 'is', true); // null-safe (exclui só teste=true)
 
     const now = new Date();
     if (periodo === 'dia') {
@@ -330,21 +376,21 @@ export async function homeGerenteView(_params, app) {
     renderKPIs(counts);
 
     feedList.innerHTML = '';
-    feedTitle.textContent = (periodo === 'dia' ? 'Atividades de hoje'
+    feedTitle.textContent = ((periodo === 'dia' ? 'Atividades de hoje'
       : periodo === 'semana' ? 'Atividades dos últimos 7 dias'
       : periodo === 'mes' ? 'Atividades dos últimos 30 dias'
-      : 'Todas as atividades').toUpperCase();
+      : 'Todas as atividades') + (equipe ? ' · equipe' : '')).toUpperCase();
     if (!atividades.length) {
       feedList.appendChild(el('div', { class: 'card p-6 text-center text-sm text-fg-muted' },
         el('div', { class: 'text-3xl mb-2' }, '🌟'),
         periodo === 'dia' ? 'Nenhuma atividade hoje. Que tal começar com um check-in?' : 'Nenhuma atividade no período selecionado.',
       ));
     } else {
-      atividades.slice(0, 12).forEach(a => feedList.appendChild(activityRow(a)));
+      atividades.slice(0, 12).forEach(a => feedList.appendChild(activityRow(a, equipe ? nomesPorId : null)));
       if (atividades.length > 12) {
         feedList.appendChild(el('button', {
           class: 'btn btn-ghost w-full mt-2',
-          onclick: () => navigate('/historico')
+          onclick: () => abrirHistorico(null),
         }, `Ver todas (${atividades.length})`));
       }
     }
@@ -409,7 +455,8 @@ function kpiCard(label, value, suffix, color, ic, onClick) {
   );
 }
 
-function activityRow(a) {
+// nomes != null → visão da EQUIPE: mostra quem registrou e se participou.
+function activityRow(a, nomes) {
   const t = TIPO_ATIVIDADE[a.tipo];
   const time = fmt.time(a.registrado_em || a.created_at);
   const numTag = a.numero_sequencial ? `#${a.numero_sequencial} ` : '';
@@ -461,6 +508,8 @@ function activityRow(a) {
       ),
       el('div', { class: 'flex items-center gap-2 flex-wrap' },
         ...chips.map(c => el('span', { class: `chip ${c.cls}` }, c.label)),
+        nomes && (a.profiles?.nome || nomes.get(a.gerente_id)) ? el('span', { class: 'chip' }, (a.profiles?.nome || nomes.get(a.gerente_id)).split(' ').slice(0, 2).join(' ')) : null,
+        (() => { if (!nomes) return null; const p = tagParticipacao(a, nomes); return p ? el('span', { class: 'chip ' + (p.participou ? 'chip-green' : 'chip-orange') }, p.participou ? 'Participou' : 'Não participou') : null; })(),
         meta && el('span', { class: 'text-xs text-fg-muted truncate' }, meta),
       ),
       a.observacoes && el('div', { class: 'text-xs text-fg-muted mt-1 line-clamp-2' }, a.observacoes),
