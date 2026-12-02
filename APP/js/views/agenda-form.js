@@ -238,20 +238,20 @@ export async function agendaFormView(params, app) {
         field('Local da visita', creatableSelect({
           name: 'local_visita_disp', items: state.locaisVisita, value: initial?.local_visita,
           allowAdd: true, onAdd: addLocalVisita,
-        }), { help: 'Onde o atendimento vai acontecer' }),
+        }), { required: true, help: 'Onde o atendimento vai acontecer' }),
         field('Imobiliária', creatableSelect({
           name: 'imobiliaria', items: getScopedImobiliarias(), value: initial?.imobiliaria,
           allowAdd: true, onAdd: addImobiliaria,
-        }), { help: 'Imobiliária vinculada ao atendimento' }),
-        field('Corretor', el('input', { class: 'input', name: 'corretor', placeholder: 'Nome do corretor', value: initial?.corretor || '' })),
-        field('Cliente', el('input', { class: 'input', name: 'cliente', placeholder: 'Nome do cliente', value: initial?.cliente || '' })),
+        }), { required: true, help: 'Imobiliária vinculada ao atendimento' }),
+        field('Corretor', el('input', { class: 'input', name: 'corretor', placeholder: 'Nome do corretor', value: initial?.corretor || '' }), { required: true }),
+        field('Cliente', el('input', { class: 'input', name: 'cliente', placeholder: 'Nome do cliente', value: initial?.cliente || '' }), { required: true }),
       );
     } else {
       // OUTRO: tipo padronizado por lista (gerente pode cadastrar novos)
       ctx.append(field('Tipo (Outro)', creatableSelect({
         name: 'titulo', items: state.outrosTipos, value: initial?.titulo,
         allowAdd: true, onAdd: addOutroTipo,
-      }), { help: 'Ex.: Treinamento, Evento, Reunião. Pode cadastrar um novo.' }));
+      }), { required: true, help: 'Ex.: Treinamento, Evento, Reunião. Pode cadastrar um novo.' }));
     }
     // Observações + Ditar em todos os tipos
     ctx.append(field('Observações', obsInput), audioEl);
@@ -505,13 +505,17 @@ export async function agendaFormView(params, app) {
     // Lista de presentes (criação = multi; edição = 1)
     const presentes = [...selecionados];
     if (!presentes.length) { toast('Selecione quem estará presente', 'error'); return; }
-    // CHECK-IN: Imobiliária e Motivo da visita são obrigatórios
-    if (chosenTipo === 'checkin') {
+    // Campos obrigatórios por tipo (Observações é o único opcional). Se algo
+    // mudar, dá para editar depois ou ao realizar.
+    {
       const fdc = new FormData(form);
-      const faltam = [];
-      if (!(fdc.get('imobiliaria') || '').toString().trim()) faltam.push('a Imobiliária');
-      if (!(fdc.get('motivo_visita') || '').toString().trim()) faltam.push('o Motivo da visita');
-      if (faltam.length) { toast('Preencha ' + faltam.join(' e ') + '.', 'error', 5000); return; }
+      const OBRIG = {
+        checkin: [['imobiliaria', 'Imobiliária'], ['motivo_visita', 'Motivo da visita']],
+        atendimento: [['local_visita_disp', 'Local da visita'], ['imobiliaria', 'Imobiliária'], ['corretor', 'Corretor'], ['cliente', 'Cliente']],
+        outro: [['titulo', 'Tipo (Outro)']],
+      }[chosenTipo] || [];
+      const faltam = OBRIG.filter(([k]) => !(fdc.get(k) || '').toString().trim()).map(([, r]) => r);
+      if (faltam.length) { toast('Preencha: ' + faltam.join(', ') + '.', 'error', 5000); return; }
     }
     // Edição: mudou quem está no compromisso?
     const mudouPessoas = !!id && (presentes.length !== presentesIniciais.length || presentes.some(p => !presentesIniciais.includes(p)));
