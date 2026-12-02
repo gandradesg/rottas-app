@@ -125,15 +125,27 @@ export async function agendaFormView(params, app) {
       });
     } catch (e) { /* segue sem os colegas do grupo */ }
   }
-  // Editando o compromisso de outra pessoa: o dono precisa estar na lista,
-  // senão o seletor trocaria o responsável sem querer.
-  if (initial?.gerente_id && !responsaveis.some(r => r.id === initial.gerente_id)) {
-    let nomeDono = 'Responsável atual';
+  // EDIÇÃO de agenda compartilhada: as outras linhas do MESMO encontro
+  // (mesmo grupo_id) — uma por pessoa presente.
+  let irmaos = [];
+  if (id && initial?.grupo_id) {
     try {
-      const { data: dono } = await q(() => supabase.from('profiles').select('nome').eq('id', initial.gerente_id).maybeSingle(), { ms: 5000, label: 'responsável' });
-      if (dono?.nome) nomeDono = dono.nome;
+      const { data: outras } = await q(() => supabase.from('agendamentos').select('id, gerente_id, status')
+        .eq('grupo_id', initial.grupo_id).neq('status', 'cancelado'), { ms: 6000, label: 'agenda compartilhada', tentativas: 2 });
+      irmaos = (outras || []).filter(r => r.id !== id);
+    } catch (e) { irmaos = []; }
+  }
+  const presentesIniciais = id ? [...new Set([initial.gerente_id, ...irmaos.map(r => r.gerente_id)].filter(Boolean))] : [];
+  // Quem já está no compromisso precisa aparecer na lista (mesmo se for de
+  // outra praça), senão o seletor tiraria a pessoa sem querer.
+  for (const pid of presentesIniciais) {
+    if (responsaveis.some(r => r.id === pid)) continue;
+    let nomeP = 'Responsável atual';
+    try {
+      const { data: pp } = await q(() => supabase.from('profiles').select('nome').eq('id', pid).maybeSingle(), { ms: 5000, label: 'responsável' });
+      if (pp?.nome) nomeP = pp.nome;
     } catch (e) {}
-    responsaveis.push({ id: initial.gerente_id, nome: nomeDono });
+    responsaveis.push({ id: pid, nome: nomeP });
   }
   // Default responsável: gerente → ele mesmo; admin → forçar escolha. Editando mantém o atual.
   let responsavelId = initial?.gerente_id || (['gerente','supervisor'].includes(myRole) ? meuId : '');
@@ -259,20 +271,12 @@ export async function agendaFormView(params, app) {
   // Multi-seleção de presentes. Ao EDITAR, mantém 1 responsável (a linha em si);
   // na CRIAÇÃO, pode marcar vários — cria uma agenda pra cada um.
   const selecionados = new Set();
-  if (responsavelId) selecionados.add(responsavelId);
+  if (id) presentesIniciais.forEach(pid => selecionados.add(pid));
+  else if (responsavelId) selecionados.add(responsavelId);
 
-  if (id) {
-    // EDIÇÃO: seletor único (a agenda editada pertence a um gerente)
-    if (responsaveis.length > 1 || (isAdminRole && responsaveis.length >= 1)) {
-      const respSel = el('select', { class: 'select' },
-        isAdminRole ? el('option', { value: '', selected: !responsavelId }, 'Selecione o gerente...') : null,
-        ...responsaveis.map(r => el('option', { value: r.id, selected: responsavelId === r.id }, r.nome)),
-      );
-      respSel.addEventListener('change', () => { responsavelId = respSel.value; selecionados.clear(); if (respSel.value) selecionados.add(respSel.value); });
-      responsavelField = field(isAdminRole ? 'Gerente responsável' : 'Responsável pela atividade', respSel, { required: true });
-    }
-  } else if (responsaveis.length > 1 || (isAdminRole && responsaveis.length >= 1)) {
-    // CRIAÇÃO: lista suspensa (dropdown) multi-seleção — não polui a tela
+  if (responsaveis.length > 1 || (isAdminRole && responsaveis.length >= 1)) {
+    // CRIAÇÃO e EDIÇÃO: lista suspensa (dropdown) multi-seleção. Na edição dá
+    // para ADICIONAR ou TIRAR pessoas do compromisso.
     const dd = el('div', { class: 'relative' });
     const display = el('button', { type: 'button', class: 'select text-left flex items-center justify-between' });
     let labelSpan = el('span', { class: 'truncate text-fg-subtle' }, 'Selecione os gerentes...');
@@ -373,7 +377,7 @@ export async function agendaFormView(params, app) {
   }
   async function confirmarSemConflito(inicios) {
     try {
-      const pessoas = id ? (responsavelId ? [responsavelId] : []) : [...selecionados];
+      const pessoas = [...selecionados];
       if (!pessoas.length || !inicios.length) return true;
       const ts = inicios.map(x => new Date(x).getTime());
       const de = new Date(Math.min(...ts) - 12 * UMA_HORA).toISOString();
@@ -390,6 +394,7 @@ export async function agendaFormView(params, app) {
         const fimNovo = ini + dur;
         for (const a of data) {
           if (id && a.id === id) continue;
+          if (id && initial?.grupo_id && a.grupo_id === initial.grupo_id) continue;
           if (initial?.recorrencia_id && a.recorrencia_id === initial.recorrencia_id) continue;
           const s0 = new Date(a.data_prevista).getTime();
           const e0 = a.data_fim ? new Date(a.data_fim).getTime() : s0 + UMA_HORA;
@@ -423,15 +428,89 @@ export async function agendaFormView(params, app) {
     } catch (e) { return true; }
   }
 
+  // EDIÇÃO com várias pessoas (agenda compartilhada):
+  //  - quem continua: atualiza a linha (esta recebe todos os campos; as dos
+  //    colegas recebem a lista nova de participantes);
+  //  - quem entrou: ganha a SUA linha (mesmo encontro, mesmo grupo_id) e o
+  //    convite do Outlook;
+  //  - quem saiu: a linha dele é CANCELADA (nunca apagada).
+  async function salvarEdicaoCompartilhada(presentes, payload, dataIso) {
+    const ehG = presentes.length > 1;
+    const gid = ehG ? (initial.grupo_id || idFixo('grupo-edicao', id)) : (initial.grupo_id || null);
+    const linhaDe = new Map([[initial.gerente_id, id]]);
+    irmaos.forEach(r => { if (!linhaDe.has(r.gerente_id)) linhaDe.set(r.gerente_id, r.id); });
+    const base = { ...payload };
+    delete base.gerente_id; delete base.teste; delete base.registrado_em;
+    base.participantes = ehG ? presentes : [];
+    base.grupo_id = ehG ? gid : null;
+    const tocados = [id];
+    const avisos = [];
+
+    // 1) Esta linha
+    if (presentes.includes(initial.gerente_id)) {
+      const { data, error } = await q(() => supabase.from('agendamentos').update(base).eq('id', id).select('id'),
+        { ms: 6000, label: 'editar agendamento', tentativas: 3 });
+      if (error) {
+        if (/tempo esgotado/i.test(error.message || '')) throw new Error('A conexão travou e a alteração não foi confirmada. Nada foi perdido — toque em Salvar de novo.');
+        throw error;
+      }
+      if (!data || !data.length) throw new Error('Sem permissão (RLS rejeitou)');
+    } else {
+      const { error } = await q(() => supabase.from('agendamentos')
+        .update({ status: 'cancelado', motivo_cancelamento: 'Retirado(a) do compromisso compartilhado', participantes: [], grupo_id: null, updated_at: new Date().toISOString() })
+        .eq('id', id), { ms: 6000, label: 'tirar do compromisso', tentativas: 3 });
+      if (error) throw error;
+    }
+
+    // 2) Linhas dos colegas que já estavam
+    for (const r of irmaos) {
+      const fica = presentes.includes(r.gerente_id);
+      const mud = fica
+        ? { participantes: ehG ? presentes : [], grupo_id: ehG ? gid : null, updated_at: new Date().toISOString() }
+        : { status: 'cancelado', motivo_cancelamento: 'Retirado(a) do compromisso compartilhado', participantes: [], grupo_id: null, updated_at: new Date().toISOString() };
+      const { data, error } = await q(() => supabase.from('agendamentos').update(mud).eq('id', r.id).select('id'),
+        { ms: 6000, label: 'agenda compartilhada', tentativas: 2 });
+      if (error || !data || !data.length) avisos.push(nomeDe(r.gerente_id));
+      else tocados.push(r.id);
+    }
+
+    // 3) Quem entrou: uma linha nova por pessoa (id estável → não duplica)
+    const novos = presentes.filter(p => !linhaDe.has(p));
+    if (novos.length) {
+      const linhas = novos.map(pid => ({
+        ...base, id: idFixo(pid, dataIso), gerente_id: pid, status: 'pendente',
+        registrado_em: new Date().toISOString(),
+        teste: initial.teste || undefined,
+        remarcada: undefined, remarcacoes: undefined, data_prevista_original: undefined,
+      }));
+      const { data, error } = await q(() => supabase.from('agendamentos').upsert(linhas, { onConflict: 'id', ignoreDuplicates: true }).select('id'),
+        { ms: 8000, label: 'adicionar pessoas', tentativas: 3 });
+      if (error) throw new Error('Não foi possível adicionar ' + novos.map(nomeDe).join(', ') + ': ' + (error.message || 'conexão'));
+      linhas.forEach(l => tocados.push(l.id));
+    }
+
+    sincronizarOutlook(tocados);
+    const add = novos.length, sai = presentesIniciais.filter(p => !presentes.includes(p)).length;
+    toast('✓ Atualizado' + (add ? ` · ${add} pessoa${add > 1 ? 's' : ''} adicionada${add > 1 ? 's' : ''}` : '') + (sai ? ` · ${sai} retirada${sai > 1 ? 's' : ''}` : ''), 'success', 5000);
+    if (avisos.length) toast('Não consegui atualizar a agenda de: ' + avisos.join(', '), 'warning', 8000);
+    navigate('/', true);
+  }
+  function nomeDe(pid) {
+    const r = responsaveis.find(x => x.id === pid);
+    return r ? r.nome.replace(/\s*\(.*\)$/, '') : 'colega';
+  }
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     // Lista de presentes (criação = multi; edição = 1)
-    const presentes = id ? (responsavelId ? [responsavelId] : []) : [...selecionados];
+    const presentes = [...selecionados];
     if (!presentes.length) { toast('Selecione quem estará presente', 'error'); return; }
+    // Edição: mudou quem está no compromisso?
+    const mudouPessoas = !!id && (presentes.length !== presentesIniciais.length || presentes.some(p => !presentesIniciais.includes(p)));
     // A liderança é CONVIDADA para a agenda de alguém da equipe — sozinha, ninguém
     // da equipe acompanha nem realiza o compromisso.
     const ehLider = (pid) => !!responsaveis.find(r => r.id === pid && r.lider);
-    if (!id && presentes.every(ehLider)) { toast('Marque também quem da equipe estará com a liderança (ex.: você).', 'error', 6000); return; }
+    if ((!id || mudouPessoas) && presentes.every(ehLider)) { toast('Marque também quem da equipe estará com a liderança (ex.: você).', 'error', 6000); return; }
     const fd = new FormData(form);
     const dataIso = new Date(fd.get('data_prevista')).toISOString();
     // Término (opcional) no MESMO dia do início.
@@ -491,6 +570,11 @@ export async function agendaFormView(params, app) {
           'Este agendamento faz parte de uma sequência. O que você quer alterar?');
         if (!escolha) { loadingBtn(submitBtn, false); return; }
         if (escolha === 'seguintes') {
+          if (mudouPessoas) {
+            loadingBtn(submitBtn, false);
+            toast('Adicionar ou tirar pessoas vale só para esta data. Escolha "Somente esta".', 'error', 7000);
+            return;
+          }
           if (!(await confirmarSemConflito([dataIso]))) { loadingBtn(submitBtn, false); return; }
           const campos = {};
           ['tipo', 'titulo', 'observacoes', 'imobiliaria', 'local_visita', 'empreendimento', 'cliente', 'corretor', 'motivo_visita']
@@ -506,6 +590,11 @@ export async function agendaFormView(params, app) {
           navigate('/', true);
           return;
         }
+      }
+      if (id && (mudouPessoas || initial?.grupo_id)) {
+        if (!(await confirmarSemConflito([dataIso]))) { loadingBtn(submitBtn, false); return; }
+        await salvarEdicaoCompartilhada(presentes, payload, dataIso);
+        return;
       }
       if (id) {
         if (!(await confirmarSemConflito([dataIso]))) { loadingBtn(submitBtn, false); return; }
