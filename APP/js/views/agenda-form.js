@@ -114,6 +114,27 @@ export async function agendaFormView(params, app) {
     const list = (await pessoasComAgenda()) || [];
     list.forEach(g => responsaveis.push({ id: g.id, nome: g.role === 'gerente' ? g.nome + ' (Gerente)' : g.rotulo }));
   }
+  // Grupo com EDIÇÃO COMPARTILHADA (v69): os colegas do grupo também podem ser
+  // responsáveis (ex.: o Saulo marca/edita um compromisso do Ricardo).
+  if (myRole === 'gerente' || myRole === 'supervisor') {
+    try {
+      const { data: colegas } = await q(() => supabase.rpc('colegas_que_edito'), { ms: 6000, label: 'colegas do grupo', tentativas: 2 });
+      const rotuloCargo = { gerente: 'Gerente', gerente_produto: 'Gerente de Produto', supervisor: 'Supervisor' };
+      (colegas || []).forEach(p => {
+        if (!responsaveis.some(r => r.id === p.id)) responsaveis.push({ id: p.id, nome: `${p.nome} (${rotuloCargo[p.role] || p.role})` });
+      });
+    } catch (e) { /* segue sem os colegas do grupo */ }
+  }
+  // Editando o compromisso de outra pessoa: o dono precisa estar na lista,
+  // senão o seletor trocaria o responsável sem querer.
+  if (initial?.gerente_id && !responsaveis.some(r => r.id === initial.gerente_id)) {
+    let nomeDono = 'Responsável atual';
+    try {
+      const { data: dono } = await q(() => supabase.from('profiles').select('nome').eq('id', initial.gerente_id).maybeSingle(), { ms: 5000, label: 'responsável' });
+      if (dono?.nome) nomeDono = dono.nome;
+    } catch (e) {}
+    responsaveis.push({ id: initial.gerente_id, nome: nomeDono });
+  }
   // Default responsável: gerente → ele mesmo; admin → forçar escolha. Editando mantém o atual.
   let responsavelId = initial?.gerente_id || (['gerente','supervisor'].includes(myRole) ? meuId : '');
 

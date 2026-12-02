@@ -309,6 +309,14 @@ async function agendaGerenteView(app) {
     grupos = [...porGrupo.values()];
   } catch (e) { grupos = []; }
 
+  // Grupo com EDIÇÃO COMPARTILHADA (v69): colegas cuja agenda eu posso editar,
+  // cancelar, reagendar e realizar (ex.: Curitiba).
+  let editaveis = new Set();
+  try {
+    const { data: colegas } = await raceTO(supabase.rpc('colegas_que_edito'));
+    editaveis = new Set((colegas || []).map(c => c.id));
+  } catch (e) { editaveis = new Set(); }
+
   let viewFilter = 'minha'; // 'minha' (eu + equipe) | 'grupo:<id>' | <id de gerente da praça>
 
   function renderPracaBar() {
@@ -733,7 +741,8 @@ async function agendaGerenteView(app) {
     }
     // Ações na própria agenda/equipe. Admin (ex.: Master na visão Gerente) age em
     // qualquer agenda (inspeção/teste). Gerente comum só lê a agenda de colega.
-    if (viewFilter === 'minha' || isAdmin() || item.gerente_id === meuId) {
+    // Grupo com edição compartilhada: age também na agenda dos colegas do grupo.
+    if (viewFilter === 'minha' || isAdmin() || item.gerente_id === meuId || editaveis.has(item.gerente_id)) {
     if (item.status === 'pendente') {
       actions.appendChild(el('button', {
         class: 'btn btn-primary btn-sm flex items-center gap-1.5',

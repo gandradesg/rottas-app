@@ -93,18 +93,19 @@ async function abrirGruposAgenda() {
   btnFechar.addEventListener('click', () => m.close());
   const pessoas = (await pessoasComAgenda()) || [];
   async function carregar() {
-    const { data, error } = await q(() => supabase.from('agenda_grupos').select('id, nome, agenda_grupo_membros(user_id)').order('nome'),
+    const { data, error } = await q(() => supabase.from('agenda_grupos').select('id, nome, edicao_compartilhada, agenda_grupo_membros(user_id)').order('nome'),
       { ms: 6000, label: 'grupos de agenda' });
     corpo.innerHTML = '';
     if (error) { corpo.appendChild(el('p', { class: 'text-sm text-danger' }, 'Não foi possível carregar: ' + error.message)); return; }
     corpo.appendChild(el('p', { class: 'text-xs text-fg-muted' },
-      'Quem está num grupo vê, na Agenda, a agenda de todos os integrantes juntos (opção "👥 Grupo" em "Ver agenda de").'));
+      'Quem está num grupo vê, na Agenda, a agenda de todos os integrantes juntos (opção "👥 Grupo" em "Ver agenda de"). Com "✏️ Edição compartilhada", os integrantes também editam, cancelam, reagendam e realizam os compromissos uns dos outros.'));
     if (!data || !data.length) { corpo.appendChild(el('div', { class: 'card p-4 text-sm text-fg-muted text-center' }, 'Nenhum grupo criado.')); return; }
     data.forEach(g => {
       const nomes = (g.agenda_grupo_membros || []).map(x => (pessoas.find(p => p.id === x.user_id) || {}).nome).filter(Boolean);
       corpo.appendChild(el('div', { class: 'card p-3 flex items-start gap-3' },
         el('div', { class: 'flex-1 min-w-0' },
-          el('div', { class: 'font-bold' }, g.nome),
+          el('div', { class: 'font-bold flex items-center gap-2 flex-wrap' }, g.nome,
+            g.edicao_compartilhada ? el('span', { class: 'chip chip-green text-[10px]' }, '✏️ Edição compartilhada') : null),
           el('div', { class: 'text-xs text-fg-muted' }, nomes.length ? nomes.join(', ') : 'Sem integrantes')),
         el('button', { class: 'btn btn-ghost btn-sm', onclick: () => editar(g) }, 'Editar'),
       ));
@@ -115,6 +116,7 @@ async function abrirGruposAgenda() {
     const marcados = new Set(g ? (g.agenda_grupo_membros || []).map(x => x.user_id) : []);
     const busca = el('input', { class: 'input', type: 'search', placeholder: 'Buscar pessoa...' });
     const lista = el('div', { class: 'flex flex-col max-h-64 overflow-y-auto' });
+    const edicaoCb = el('input', { type: 'checkbox', checked: !!(g && g.edicao_compartilhada) });
     const pintar = () => {
       const t = (busca.value || '').toLowerCase(); lista.innerHTML = '';
       pessoas.filter(p => !t || p.rotulo.toLowerCase().includes(t)).forEach(p => {
@@ -130,7 +132,10 @@ async function abrirGruposAgenda() {
     const me = modal({ title: g ? 'Editar grupo' : 'Novo grupo', size: 'md',
       content: el('div', { class: 'flex flex-col gap-3' },
         el('div', {}, el('label', { class: 'label label-required' }, 'Nome do grupo'), nomeIn),
-        el('div', {}, el('label', { class: 'label' }, 'Integrantes'), busca, lista)),
+        el('div', {}, el('label', { class: 'label' }, 'Integrantes'), busca, lista),
+        el('label', { class: 'card p-3 flex items-start gap-2 cursor-pointer text-sm' }, edicaoCb,
+          el('span', {}, el('b', {}, '✏️ Edição compartilhada'),
+            el('span', { class: 'block text-xs text-fg-muted' }, 'Os integrantes podem editar, cancelar, reagendar e realizar os compromissos da agenda uns dos outros. Excluir continua só com o dono.')))),
       footer: [excluir, voltar, salvar].filter(Boolean) });
     voltar.addEventListener('click', () => me.close());
     if (excluir) excluir.addEventListener('click', async () => {
@@ -148,13 +153,13 @@ async function abrirGruposAgenda() {
       try {
         let id = g && g.id;
         if (id) {
-          const { error } = await q(() => supabase.from('agenda_grupos').update({ nome }).eq('id', id), { ms: 6000, label: 'grupo', tentativas: 2 });
+          const { error } = await q(() => supabase.from('agenda_grupos').update({ nome, edicao_compartilhada: edicaoCb.checked }).eq('id', id), { ms: 6000, label: 'grupo', tentativas: 2 });
           if (error) throw error;
           const { error: e2 } = await q(() => supabase.from('agenda_grupo_membros').delete().eq('grupo_id', id), { ms: 6000, label: 'grupo', tentativas: 2 });
           if (e2) throw e2;
         } else {
           id = crypto.randomUUID();
-          const { error } = await q(() => supabase.from('agenda_grupos').upsert({ id, nome, criado_por: state.user.id }, { onConflict: 'id' }), { ms: 6000, label: 'grupo', tentativas: 3 });
+          const { error } = await q(() => supabase.from('agenda_grupos').upsert({ id, nome, edicao_compartilhada: edicaoCb.checked, criado_por: state.user.id }, { onConflict: 'id' }), { ms: 6000, label: 'grupo', tentativas: 3 });
           if (error) throw error;
         }
         const linhas = [...marcados].map(uid => ({ grupo_id: id, user_id: uid }));
