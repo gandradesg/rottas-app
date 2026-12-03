@@ -77,6 +77,7 @@ export async function atividadeDetailView(params, app) {
       }
       break;
     case 'proposta':
+      if (a.data_proposta) addRow('Data da proposta', new Date(a.data_proposta + 'T12:00:00').toLocaleDateString('pt-BR'));
       addRow('Empreendimento', a.empreendimento);
       addRow('Unidade', a.unidade);
       addRow('Valor', fmt.currency(a.valor));

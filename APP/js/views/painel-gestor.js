@@ -8,7 +8,7 @@ import { TIPO_ATIVIDADE, ESTADOS_BR } from '../config.js';
 import { exportAtividadesExcel, exportElementPNG } from '../exports.js';
 import { aplicarEdicao, rejeitarEdicao, excluirAtividade, FIELD_LABELS } from '../activity-actions.js';
 import { isMaster } from '../auth.js';
-import { periodoFiltro, aplicarPeriodo } from '../components/periodo.js';
+import { periodoFiltro, aplicarPeriodoAtividades } from '../components/periodo.js';
 import { seletorPessoas, carregarGruposAgenda, tagParticipacao } from '../components/seletor-pessoas.js';
 
 export async function painelGestorView(_params, app) {
@@ -111,7 +111,7 @@ export async function painelGestorView(_params, app) {
   async function reload() {
     // Exclui tipo='visita' (exclusiva da Recepção Rottas — não aparece no painel)
     let q = supabase.from('atividades').select('*, profiles!atividades_gerente_id_fkey(nome, email, cidade, estado)').eq('cancelada', false).neq('tipo', 'visita').not('teste', 'is', true).order('created_at', { ascending: false });
-    q = aplicarPeriodo(q, per.intervalo());   // início E fim (semana, mês, De → Até)
+    q = aplicarPeriodoAtividades(q, per.intervalo());   // início E fim (semana, mês, De → Até)
     if (filters.empreendimento !== 'todos') q = q.or(`empreendimento.eq.${filters.empreendimento},produto.eq.${filters.empreendimento}`);
     // Pessoas marcadas: o que registraram OU de que participaram (agenda compartilhada)
     const ids = pessoasSel ? [...pessoasSel.selecionados()] : [];

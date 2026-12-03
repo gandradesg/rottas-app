@@ -16,6 +16,7 @@ export const FIELD_LABELS = {
   termometro: 'Termômetro',
   unidade: 'Unidade',
   valor: 'Valor',
+  data_proposta: 'Data da proposta',
   observacoes: 'Observações',
   reserva: 'Reserva (CV)',
   motivo_contato: 'Motivo do contato',

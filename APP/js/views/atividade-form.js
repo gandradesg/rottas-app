@@ -672,7 +672,15 @@ export async function atividadeFormView(params, app) {
     });
 
     let prImobWrap;
+    // DATA DA PROPOSTA (só a data): permite lançar propostas retroativas.
+    const hojeLocal = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+    const dataPropostaInp = el('input', {
+      class: 'input', type: 'date', name: 'data_proposta', required: true, max: hojeLocal,
+      value: initial?.data_proposta
+        || (initial ? new Date(initial.registrado_em || initial.created_at).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }) : hojeLocal),
+    });
     form.append(
+      field('Data da proposta', dataPropostaInp, { required: true, help: 'Dia em que a proposta foi feita. Se for de outro dia, ajuste aqui.' }),
       field('Cliente', clienteField({ value: initial?.cliente, valueId: initial?.cliente_id }), { required: true, help: 'Digite o nome do cliente.' }),
       (prImobWrap = creatableSelect({
         name: 'imobiliaria', items: getScopedImobiliarias(), value: initial?.imobiliaria,
@@ -998,6 +1006,13 @@ export async function atividadeFormView(params, app) {
         payload.empreendimento = (fd.get('empreendimento')||'').toString().trim();
         payload.unidade = (fd.get('unidade')||'').toString().trim();
         payload.valor = parseCurrency(fd.get('valor'));
+        {
+          const dp = (fd.get('data_proposta') || '').toString().trim();
+          const hojeL = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(dp)) throw new Error('Informe a data da proposta');
+          if (dp > hojeL) throw new Error('A data da proposta não pode ser no futuro');
+          payload.data_proposta = dp;
+        }
         if (atendimentoLinkId) payload.atendimento_id = atendimentoLinkId;
         for (const k of ['imobiliaria','corretor','cliente','empreendimento','unidade']) {
           if (!payload[k]) throw new Error(`Campo obrigatório: ${k}`);

@@ -306,12 +306,18 @@ const PERIODO_LABEL = { hoje:'Hoje', '7d':'Últimos 7 dias', '30d':'Últimos 30 
 async function fetchAtividades(start, end) {
   // SELECT só com colunas estáveis (sem visita_*) — essas são lidas em fetchVisitas separado
   let q = sb.from('atividades')
-    .select('id, tipo, valor, reserva, cancelada, created_at, registrado_em, data_visita, gerente_id, imobiliaria, produto, empreendimento, plataforma, motivo_visita, cliente, corretor, local_treinamento, qtd_pessoas, numero_sequencial, profiles!atividades_gerente_id_fkey(nome, cidade, estado, role)')
+    .select('id, tipo, valor, reserva, cancelada, created_at, registrado_em, data_visita, data_proposta, gerente_id, imobiliaria, produto, empreendimento, plataforma, motivo_visita, cliente, corretor, local_treinamento, qtd_pessoas, numero_sequencial, profiles!atividades_gerente_id_fkey(nome, cidade, estado, role)')
     .eq('cancelada', false)
     .neq('tipo', 'visita') // visitas SEMPRE fora das outras seções do dashboard
     .order('created_at', { ascending: false }).limit(5000);
-  if (start) q = q.gte('created_at', start.toISOString());
-  if (end)   q = q.lte('created_at', end.toISOString());
+  // Propostas contam pela DATA DA PROPOSTA (pode ser retroativa); o resto pelo registro.
+  if (start || end) {
+    const dia = (d) => d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+    const outros = ['tipo.neq.proposta'], prop = ['tipo.eq.proposta'];
+    if (start) { outros.push(`created_at.gte."${start.toISOString()}"`); prop.push(`data_proposta.gte.${dia(start)}`); }
+    if (end)   { outros.push(`created_at.lte."${end.toISOString()}"`);   prop.push(`data_proposta.lte.${dia(end)}`); }
+    q = q.or(`and(${outros.join(',')}),and(${prop.join(',')})`);
+  }
   const F = state.filters;
   if (F.gerente !== 'todos')   q = q.eq('gerente_id', F.gerente);
   if (F.empreend !== 'todos')  q = q.or(`empreendimento.eq.${F.empreend},produto.eq.${F.empreend}`);
@@ -862,7 +868,7 @@ function datasDe(r) {
   const fin = r.registrado_em || r.created_at;
   return {
     criacao: ag ? (ag.registrado_em || ag.created_at) : fin,
-    atividade: ag ? ag.data_prevista : (r.data_visita || fin),
+    atividade: ag ? ag.data_prevista : (r.data_proposta ? r.data_proposta + 'T12:00:00' : (r.data_visita || fin)),
     fin,
     agenda: !!ag,
   };

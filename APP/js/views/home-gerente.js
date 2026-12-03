@@ -4,6 +4,7 @@ import { state, supabase, q as runQuery, getScopedImobiliarias, getScopedGerente
 import { shell, cartaoErroCarga } from './shell.js';
 import { navigate } from '../router.js';
 import { TIPO_ATIVIDADE } from '../config.js';
+import { aplicarPeriodoAtividades } from '../components/periodo.js';
 import { seletorPessoas, carregarGruposAgenda, tagParticipacao } from '../components/seletor-pessoas.js';
 const ESCOPO_KEY = 'home-gerente-escopo';
 
@@ -338,15 +339,16 @@ export async function homeGerenteView(_params, app) {
     if (!state.profile?.conta_teste) q = q.not('teste', 'is', true); // null-safe (exclui só teste=true)
 
     const now = new Date();
+    // Propostas contam pela DATA DA PROPOSTA; o resto pela data de registro.
     if (periodo === 'dia') {
       const d = new Date(); d.setHours(0,0,0,0);
-      q = q.gte('created_at', d.toISOString());
+      q = aplicarPeriodoAtividades(q, { de: d });
     } else if (periodo === 'semana') {
       const d = new Date(now.getTime() - 7*86400000);
-      q = q.gte('created_at', d.toISOString());
+      q = aplicarPeriodoAtividades(q, { de: d });
     } else if (periodo === 'mes') {
       const d = new Date(now.getTime() - 30*86400000);
-      q = q.gte('created_at', d.toISOString());
+      q = aplicarPeriodoAtividades(q, { de: d });
     }
     // 'geral' = sem filtro de data
 

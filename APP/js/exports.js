@@ -42,6 +42,7 @@ export async function exportAtividadesExcel(atividades, filename = null) {
     'Motivo visita':   a.motivo_visita || '',
     'Motivo contato':  a.motivo_contato || '',
     'Termômetro':      a.termometro || '',
+    'Data da proposta': a.data_proposta ? new Date(a.data_proposta + 'T12:00:00').toLocaleDateString('pt-BR') : '',
     'Unidade':         a.unidade || '',
     'Valor (R$)':      a.valor || '',
     'Reserva':         a.reserva || '',

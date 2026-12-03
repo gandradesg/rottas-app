@@ -69,6 +69,18 @@ export function intervaloDoPeriodo(pBruto) {
 }
 
 // Aplica o intervalo numa consulta do Supabase (campo de data configurável).
+// Atividades: PROPOSTAS contam pela data da proposta (pode ser retroativa, v70);
+// os demais tipos pela data de registro (created_at).
+export function aplicarPeriodoAtividades(q, intervalo) {
+  const de = intervalo && intervalo.de, ate = intervalo && intervalo.ate;
+  if (!de && !ate) return q;
+  const dia = (d) => d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+  const outros = ['tipo.neq.proposta'], prop = ['tipo.eq.proposta'];
+  if (de)  { outros.push(`created_at.gte."${de.toISOString()}"`);  prop.push(`data_proposta.gte.${dia(de)}`); }
+  if (ate) { outros.push(`created_at.lt."${ate.toISOString()}"`);  prop.push(`data_proposta.lt.${dia(ate)}`); }
+  return q.or(`and(${outros.join(',')}),and(${prop.join(',')})`);
+}
+
 export function aplicarPeriodo(q, intervalo, campo = 'created_at') {
   if (intervalo.de) q = q.gte(campo, intervalo.de.toISOString());
   if (intervalo.ate) q = q.lt(campo, intervalo.ate.toISOString());

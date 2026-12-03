@@ -6,7 +6,7 @@ import { isAdmin, activeViewRole } from '../auth.js';
 import { navigate } from '../router.js';
 import { TIPO_ATIVIDADE } from '../config.js';
 import { exportAtividadesExcel } from '../exports.js';
-import { periodoFiltro, aplicarPeriodo, isoDia } from '../components/periodo.js';
+import { periodoFiltro, aplicarPeriodoAtividades, isoDia } from '../components/periodo.js';
 import { seletorPessoas, carregarGruposAgenda, tagParticipacao } from '../components/seletor-pessoas.js';
 
 export async function historicoView(_params, app) {
@@ -186,7 +186,7 @@ export async function historicoView(_params, app) {
     if (filters.tipo === 'atendimento' && filters.termometro !== 'todos') q = q.eq('termometro', filters.termometro);
     if (filters.tipo === 'checkin' && filters.motivo !== 'todos') q = q.eq('motivo_visita', filters.motivo);
 
-    q = aplicarPeriodo(q, per.intervalo());   // início E fim (semana, mês, De → Até)
+    q = aplicarPeriodoAtividades(q, per.intervalo());   // início E fim (semana, mês, De → Até)
 
     const qFinal = q.limit(500);
     const { data, error } = await runQuery(() => qFinal, { ms: 8000, label: 'histórico' });
