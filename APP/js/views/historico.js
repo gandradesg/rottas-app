@@ -166,6 +166,28 @@ export async function historicoView(_params, app) {
     }
   }
 
+  // GERENTE DE PRODUTO com acessos marcados pelo Master (v71): alterna entre
+  // as próprias atividades e as dos seus acessos (gerentes/cidades/empreend.).
+  const souGP = state.profile?.role === 'gerente_produto';
+  const p0 = state.profile || {};
+  const temAcessoGP = souGP && [p0.gp_gerentes, p0.gp_cidades, p0.gp_empreendimentos]
+    .some(x => Array.isArray(x) && x.length);
+  let escopoGP = temAcessoGP && localStorage.getItem('historico-escopo-gp') !== 'meus' ? 'acessos' : 'meus';
+  if (temAcessoGP) {
+    const caixa = el('div', { class: 'flex gap-1.5' });
+    const pintarGP = () => {
+      caixa.innerHTML = '';
+      const bt = (id, txt) => el('button', {
+        class: 'btn btn-sm flex-1 ' + (escopoGP === id ? 'btn-primary' : 'btn-ghost'),
+        onclick: () => { escopoGP = id; try { localStorage.setItem('historico-escopo-gp', id); } catch (e) {} pintarGP(); reload(); },
+      }, txt);
+      caixa.append(bt('meus', '👤 Minhas'), bt('acessos', '🔑 Meus acessos'));
+    };
+    pintarGP();
+    seletorWrap.prepend(caixa);
+    if (pessoasSel) pessoasSel.el.style.display = 'none';
+  }
+
   let allData = [];
 
   async function reload() {
@@ -176,11 +198,12 @@ export async function historicoView(_params, app) {
     let q = supabase.from('atividades').select('*, profiles!atividades_gerente_id_fkey(nome, email)').eq('cancelada', false).neq('tipo', 'visita').order('created_at', { ascending: false });
     // Pessoas: as que registraram OU participaram (agenda compartilhada).
     const sel = pessoasSel ? [...pessoasSel.selecionados()] : [];
-    const ids = sel.length ? sel : (isTeamView ? [] : [state.user.id]);
+    const gpAcessos = temAcessoGP && escopoGP === 'acessos';
+    const ids = gpAcessos ? [] : (sel.length ? sel : (isTeamView ? [] : [state.user.id]));
     if (ids.length) q = q.or(`gerente_id.in.(${ids.join(',')}),participantes.ov.{${ids.join(',')}}`);
     // Relatório da equipe não mostra dados de contas de teste (o próprio testador
     // vê os dele na sua visão individual). "not is true" = inclui null e false.
-    if (isTeamView && !state.profile?.conta_teste) q = q.not('teste', 'is', true);
+    if ((isTeamView || gpAcessos) && !state.profile?.conta_teste) q = q.not('teste', 'is', true);
     if (filters.tipo !== 'todos') q = q.eq('tipo', filters.tipo);
     // Subfiltros contextuais
     if (filters.tipo === 'atendimento' && filters.termometro !== 'todos') q = q.eq('termometro', filters.termometro);
@@ -202,6 +225,16 @@ export async function historicoView(_params, app) {
       return;
     }
     let filtered = data;
+    // Nome (e praça) de quem registrou quando o perfil não é legível (ex.: GP)
+    {
+      const faltam = [...new Set((data || []).filter(a => !a.profiles?.nome && !nomesPorId.has(a.gerente_id)).map(a => a.gerente_id).filter(Boolean))];
+      if (faltam.length) {
+        try {
+          const { data: ns } = await runQuery(() => supabase.rpc('nomes_pessoas', { p_ids: faltam }), { ms: 6000, label: 'nomes' });
+          (ns || []).forEach(n => nomesPorId.set(n.id, n.nome + (n.cidade ? ' · ' + n.cidade : '')));
+        } catch (e) { /* segue sem os nomes */ }
+      }
+    }
     if (filters.busca) {
       const b = filters.busca.toLowerCase();
       filtered = filtered.filter(a => JSON.stringify(a).toLowerCase().includes(b));

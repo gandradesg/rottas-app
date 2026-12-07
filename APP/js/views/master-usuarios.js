@@ -574,6 +574,9 @@ function openEditModal(p) {
       estados_acesso: v.estados_acesso || [],
       cidades_acesso: v.cidades_acesso || [],
       gerente_supervisor_id: v.gerente_supervisor_id || null,
+      gp_gerentes: v.gp_gerentes,             // undefined (não-master) = não altera
+      gp_cidades: v.gp_cidades,
+      gp_empreendimentos: v.gp_empreendimentos,
       ativo,
       conta_teste: contaTeste,
     }).eq('id', p.id).select(), { ms: 6000, label: 'salvar usuário', tentativas: 3 });
@@ -785,6 +788,52 @@ function userFormFields(p) {
     cidadesRespGrid,
   );
 
+  // === ACESSOS DO GERENTE DE PRODUTO (v71) — só o Master marca ===
+  // O GP vê as atividades que cumprirem QUALQUER item marcado: registradas por
+  // um dos gerentes, por alguém das cidades, ou num dos empreendimentos.
+  function listaMarcavel(titulo, ajuda, opcoes, iniciais) {
+    const marc = new Set(iniciais || []);
+    const busca = el('input', { class: 'input mb-2', type: 'search', placeholder: 'Buscar...' });
+    const grade = el('div', { class: 'flex flex-col max-h-52 overflow-y-auto' });
+    const cont = el('span', { class: 'text-[10px] font-bold text-rottas-500 ml-1' });
+    const pintarCont = () => { cont.textContent = marc.size ? `(${marc.size} marcado${marc.size > 1 ? 's' : ''})` : ''; };
+    function pintar() {
+      const t = (busca.value || '').trim().toLowerCase();
+      grade.innerHTML = '';
+      const arr = opcoes.filter(o => !t || o.rotulo.toLowerCase().includes(t));
+      if (!arr.length) { grade.appendChild(el('span', { class: 'text-xs text-fg-muted px-2 py-1' }, 'Nada encontrado.')); return; }
+      arr.forEach(o => {
+        const cb = el('input', { type: 'checkbox', checked: marc.has(o.valor) });
+        cb.addEventListener('change', () => { cb.checked ? marc.add(o.valor) : marc.delete(o.valor); pintarCont(); });
+        grade.appendChild(el('label', { class: 'flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-bg-elev cursor-pointer text-sm' }, cb, el('span', {}, o.rotulo)));
+      });
+    }
+    busca.addEventListener('input', pintar); pintar(); pintarCont();
+    const bloco = el('div', { class: 'flex flex-col gap-1' },
+      el('div', { class: 'text-xs font-bold' }, titulo, cont),
+      el('p', { class: 'text-[11px] text-fg-muted' }, ajuda),
+      busca, grade);
+    return { el: bloco, valores: () => [...marc] };
+  }
+  const pessoasCampo = (state.profiles || []).filter(x => ['gerente', 'supervisor'].includes(x.role) && x.ativo);
+  const gpGer = listaMarcavel('👤 Gerentes', 'Vê tudo o que estes gerentes registrarem.',
+    pessoasCampo.map(x => ({ valor: x.id, rotulo: x.nome + (x.cidade ? ' · ' + x.cidade : '') + (x.role === 'supervisor' ? ' (Supervisor)' : '') }))
+      .sort((a, b) => a.rotulo.localeCompare(b.rotulo, 'pt-BR')),
+    Array.isArray(p.gp_gerentes) ? p.gp_gerentes : []);
+  const cidadesPraca = [...new Set(pessoasCampo.map(x => x.cidade).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const gpCid = listaMarcavel('🏙️ Cidades (praças)', 'Vê tudo o que os gerentes destas cidades registrarem.',
+    cidadesPraca.map(c => ({ valor: c, rotulo: c })),
+    Array.isArray(p.gp_cidades) ? p.gp_cidades : []);
+  const empsNomes = [...new Set((state.empreendimentos || []).map(e => e.nome).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const gpEmp = listaMarcavel('🏢 Empreendimentos', 'Vê os atendimentos e propostas destes produtos, de qualquer praça.',
+    empsNomes.map(n => ({ valor: n, rotulo: n + (((state.empreendimentos || []).find(e => e.nome === n) || {}).cidade ? ' · ' + (state.empreendimentos || []).find(e => e.nome === n).cidade : '') })),
+    Array.isArray(p.gp_empreendimentos) ? p.gp_empreendimentos : []);
+  const gpBox = el('div', { class: 'card p-3 hidden flex flex-col gap-4' },
+    el('div', {},
+      el('h3', { class: 'text-xs font-bold uppercase tracking-wider text-fg-subtle' }, '🔑 Acessos do Gerente de Produto'),
+      el('p', { class: 'text-xs text-fg-muted mt-1' }, 'Marque o que esta pessoa pode ver. Basta a atividade cumprir UM item (ex.: com "Barra Soul" marcado, vê o atendimento que um gerente de Curitiba registrou no Barra Soul). Só leitura.')),
+    gpEmp.el, gpGer.el, gpCid.el);
+
   // === Vínculo Supervisor -> Gerente ===
   // Quando o role é Supervisor, mostra select de qual gerente ele é subordinado
   // (1 supervisor pertence a 1 gerente, mas 1 gerente pode ter vários supervisores).
@@ -831,6 +880,8 @@ function userFormFields(p) {
     cidadesRespBox.classList.toggle('hidden', !['gerente','supervisor','gerente_produto'].includes(chosenRole));
     // Vínculo gerente: supervisor
     supervisorBox.classList.toggle('hidden', chosenRole !== 'supervisor');
+    // Acessos do GP: só o Master edita
+    gpBox.classList.toggle('hidden', !(chosenRole === 'gerente_produto' && isMaster()));
   }
   roleButtons.forEach(b => {
     b.addEventListener('click', () => { chosenRole = b.dataset.role; paint(); });
@@ -861,6 +912,7 @@ function userFormFields(p) {
     estadosBox,
     cidadesBox,
     cidadesRespBox,
+    gpBox,
     supervisorBox,
     permsCard,
     el('div', {}, el('label', { class: 'label' }, 'Telefone'), tel),
@@ -902,6 +954,13 @@ function userFormFields(p) {
           .map(c => c.nome);
       } else {
         v.cidades_acesso = [];
+      }
+      // Acessos do GP (só o Master grava; os demais não mexem nesses campos)
+      if (isMaster()) {
+        const ehGP = chosenRole === 'gerente_produto';
+        v.gp_gerentes = ehGP ? gpGer.valores() : [];
+        v.gp_cidades = ehGP ? gpCid.valores() : [];
+        v.gp_empreendimentos = ehGP ? gpEmp.valores() : [];
       }
       // Supervisor -> Gerente
       v.gerente_supervisor_id = chosenRole === 'supervisor'
