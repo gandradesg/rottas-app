@@ -1,5 +1,5 @@
 // Configuração da aplicação
-export const APP_VERSION = '1.9.95';
+export const APP_VERSION = '1.9.96';
 // Chave PÚBLICA das notificações (Web Push / VAPID). A privada fica só no servidor.
 export const VAPID_PUBLIC_KEY = 'BO22zL2uJeDKP1HlBVb3lC6rWpwNGz2clZyG6KlYZUqyRxP0IoyYh1gkgKnL9QQrFqkwkacvlUOCM7rFxeD93k4';
 export const APP_BUILD_DATE = '2026-07-10';
@@ -7,6 +7,16 @@ export const APP_BUILD_DATE = '2026-07-10';
 // Histórico curado: uma entrada por dia, só com as mudanças relevantes.
 // (O detalhe técnico de cada micro-versão fica no Git; aqui é a visão de produto.)
 export const CHANGELOG = [
+  {
+    version: '1.9.96',
+    date: '08/12/2026',
+    changes: [
+      'FORA DA AGENDA: check-in, atendimento ou outro registrado sem vir da agenda (espontâneo) agora entra na agenda automaticamente como Realizado, com a etiqueta "⚡ Fora da agenda". A etiqueta aparece também no Início, Histórico, Painel, detalhe e na exportação',
+      'Agenda: o indicador de performance mede só o que foi planejado e mostra à parte quantas foram "Fora da agenda"',
+      'Check-in: novo campo obrigatório "Local do check-in", logo depois da Imobiliária',
+      'Filtro de períodos no Início (Dia, Semana, Mês, Período De→Até e Tudo, com navegação ‹ ›) e modo "Período" (De→Até) na Agenda',
+    ],
+  },
   {
     version: '1.9.95',
     date: '07/12/2026',

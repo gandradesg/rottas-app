@@ -36,6 +36,8 @@ export async function exportAtividadesExcel(atividades, filename = null) {
     'Tipo':            a.tipo,
     'Gerente':         a.profiles?.nome || '',
     'Imobiliária':     a.imobiliaria || a.local_visita || '',
+    'Local':           a.local_visita || a.local_treinamento || '',
+    'Fora da agenda':  a.fora_da_agenda ? 'Sim' : '',
     'Empreendimento':  a.empreendimento || a.produto || '',
     'Cliente':         a.cliente || '',
     'Corretor':        a.corretor || '',

@@ -56,9 +56,11 @@ export async function atividadeDetailView(params, app) {
     ));
   }
 
+  if (a.fora_da_agenda) addRow('Agenda', '⚡ Fora da agenda — registrada sem estar planejada');
   switch (a.tipo) {
     case 'checkin':
       addRow('Imobiliária', a.imobiliaria);
+      addRow('Local do check-in', a.local_visita);
       addRow('Motivo da visita', a.motivo_visita);
       if (a.latitude && a.longitude) {
         rows.push(locationMapRow(a.latitude, a.longitude));

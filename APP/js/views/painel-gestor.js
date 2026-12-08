@@ -805,6 +805,7 @@ export async function painelGestorView(_params, app) {
             el('span', { class: `chip chip-${a.tipo === 'checkin' ? 'blue' : a.tipo === 'atendimento' ? 'purple' : a.tipo === 'proposta' ? (a.reserva ? 'green' : 'yellow') : 'green'}` },
               a.reserva && a.tipo==='proposta' ? 'Reserva' : t.label),
             a.profiles?.nome && el('span', { class: 'chip chip-orange' }, a.profiles.nome),
+            a.fora_da_agenda && el('span', { class: 'chip chip-gray', title: 'Registrada sem estar na agenda' }, '⚡ Fora da agenda'),
             (() => { const p = tagParticipacao(a, nomesPorId); return p ? el('span', { class: 'chip ' + (p.participou ? 'chip-green' : 'chip-orange'), title: p.outros.length ? 'Participantes: ' + p.outros.join(', ') : '' }, p.participou ? 'Participou' : 'Não participou') : null; })(),
             detail && el('span', { class: 'text-xs text-fg-muted truncate' }, detail),
           ),

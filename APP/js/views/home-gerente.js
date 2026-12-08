@@ -4,7 +4,7 @@ import { state, supabase, q as runQuery, getScopedImobiliarias, getScopedGerente
 import { shell, cartaoErroCarga } from './shell.js';
 import { navigate } from '../router.js';
 import { TIPO_ATIVIDADE } from '../config.js';
-import { aplicarPeriodoAtividades } from '../components/periodo.js';
+import { aplicarPeriodoAtividades, periodoFiltro } from '../components/periodo.js';
 import { seletorPessoas, carregarGruposAgenda, tagParticipacao } from '../components/seletor-pessoas.js';
 const ESCOPO_KEY = 'home-gerente-escopo';
 
@@ -12,7 +12,13 @@ const PERIOD_KEY = 'home-gerente-periodo';
 
 export async function homeGerenteView(_params, app) {
   const content = el('div', { class: 'flex flex-col gap-5' });
-  let periodo = localStorage.getItem(PERIOD_KEY) || 'dia'; // dia | semana | mes | geral
+  // Período: mesmo filtro do Histórico (Dia | Semana | Mês | Período | Tudo).
+  // Guardado como JSON; códigos antigos (dia/semana/mes/geral) são convertidos.
+  const perInicial = (() => {
+    const v = localStorage.getItem(PERIOD_KEY);
+    try { const j = JSON.parse(v); if (j && j.modo) return j; } catch (e) {}
+    return { modo: ({ dia: 'dia', semana: 'sem-cal', mes: 'mes-cal', geral: 'tudo' })[v] || 'dia' };
+  })();
 
   // Saudação
   const hour = new Date().getHours();
@@ -30,32 +36,17 @@ export async function homeGerenteView(_params, app) {
     ),
   ));
 
-  // Filtro de período
-  const periodPills = el('div', { class: 'flex gap-1.5' });
-  const PERIODS = [
-    { id: 'dia',    label: 'Dia' },
-    { id: 'semana', label: 'Semana' },
-    { id: 'mes',    label: 'Mês' },
-    { id: 'geral',  label: 'Geral' },
-  ];
-
-  function paintPills() {
-    periodPills.innerHTML = '';
-    PERIODS.forEach(p => {
-      periodPills.appendChild(el('button', {
-        class: 'btn btn-sm flex-1 ' + (periodo === p.id ? 'btn-primary' : 'btn-ghost'),
-        onclick: () => {
-          periodo = p.id;
-          localStorage.setItem(PERIOD_KEY, p.id);
-          paintPills();
-          updateSectionTitle();
-          load();
-        }
-      }, p.label));
-    });
-  }
-  paintPills();
-  content.appendChild(periodPills);
+  // Filtro de período (com navegação ‹ › e intervalo De → Até)
+  const per = periodoFiltro({
+    inicial: perInicial,
+    aoMudar: (p) => {
+      try { localStorage.setItem(PERIOD_KEY, JSON.stringify(p)); } catch (e) {}
+      updateSectionTitle();
+      load();
+    },
+  });
+  content.appendChild(per.bloco);
+  const ehHoje = () => { const v = per.valor(); return v.modo === 'dia' && (!v.ref || v.ref === new Date().toLocaleDateString('en-CA')); };
 
   // MEUS REGISTROS × EQUIPE (grupos de agenda). Só aparece para quem está
   // num grupo. Na Equipe dá para escolher pessoas ou atalhos de grupo.
@@ -99,15 +90,14 @@ export async function homeGerenteView(_params, app) {
   // Título da seção (muda com período)
   const sectionTitle = el('h2', { class: 'text-xs font-bold uppercase text-fg-subtle tracking-wider mb-2' });
   function updateSectionTitle() {
-    const labels = { dia: 'Hoje', semana: 'Últimos 7 dias', mes: 'Últimos 30 dias', geral: 'Geral (todos)' };
-    sectionTitle.textContent = labels[periodo] || 'Período';
+    sectionTitle.textContent = ehHoje() ? 'Hoje' : per.intervalo().rotulo;
   }
   updateSectionTitle();
 
   // Abre o Histórico já filtrado por tipo (e no período atual da home)
   function abrirHistorico(tipo) {
     const pessoas = escopo === 'equipe' ? idsDoEscopo() : null;
-    try { localStorage.setItem('historico-preset', JSON.stringify({ tipo, periodo, pessoas })); } catch (e) {}
+    try { localStorage.setItem('historico-preset', JSON.stringify({ tipo, periodoV: per.valor(), pessoas })); } catch (e) {}
     navigate('/historico');
   }
 
@@ -338,19 +328,8 @@ export async function homeGerenteView(_params, app) {
     // pudesse ter incluído). A conta de teste vê os próprios registros normalmente.
     if (!state.profile?.conta_teste) q = q.not('teste', 'is', true); // null-safe (exclui só teste=true)
 
-    const now = new Date();
     // Propostas contam pela DATA DA PROPOSTA; o resto pela data de registro.
-    if (periodo === 'dia') {
-      const d = new Date(); d.setHours(0,0,0,0);
-      q = aplicarPeriodoAtividades(q, { de: d });
-    } else if (periodo === 'semana') {
-      const d = new Date(now.getTime() - 7*86400000);
-      q = aplicarPeriodoAtividades(q, { de: d });
-    } else if (periodo === 'mes') {
-      const d = new Date(now.getTime() - 30*86400000);
-      q = aplicarPeriodoAtividades(q, { de: d });
-    }
-    // 'geral' = sem filtro de data
+    q = aplicarPeriodoAtividades(q, per.intervalo());
 
     // Tempo-limite + REPETIÇÃO (antes: 8s, sem repetir, e o único botão
     // recarregava o app inteiro). É a 1ª tela depois de voltar pro app.
@@ -378,14 +357,11 @@ export async function homeGerenteView(_params, app) {
     renderKPIs(counts);
 
     feedList.innerHTML = '';
-    feedTitle.textContent = ((periodo === 'dia' ? 'Atividades de hoje'
-      : periodo === 'semana' ? 'Atividades dos últimos 7 dias'
-      : periodo === 'mes' ? 'Atividades dos últimos 30 dias'
-      : 'Todas as atividades') + (equipe ? ' · equipe' : '')).toUpperCase();
+    feedTitle.textContent = ((ehHoje() ? 'Atividades de hoje' : 'Atividades · ' + per.intervalo().rotulo) + (equipe ? ' · equipe' : '')).toUpperCase();
     if (!atividades.length) {
       feedList.appendChild(el('div', { class: 'card p-6 text-center text-sm text-fg-muted' },
         el('div', { class: 'text-3xl mb-2' }, '🌟'),
-        periodo === 'dia' ? 'Nenhuma atividade hoje. Que tal começar com um check-in?' : 'Nenhuma atividade no período selecionado.',
+        ehHoje() ? 'Nenhuma atividade hoje. Que tal começar com um check-in?' : 'Nenhuma atividade no período selecionado.',
       ));
     } else {
       atividades.slice(0, 12).forEach(a => feedList.appendChild(activityRow(a, equipe ? nomesPorId : null)));
@@ -510,6 +486,7 @@ function activityRow(a, nomes) {
       ),
       el('div', { class: 'flex items-center gap-2 flex-wrap' },
         ...chips.map(c => el('span', { class: `chip ${c.cls}` }, c.label)),
+        a.fora_da_agenda ? el('span', { class: 'chip chip-gray', title: 'Registrada sem estar na agenda' }, '⚡ Fora da agenda') : null,
         nomes && (a.profiles?.nome || nomes.get(a.gerente_id)) ? el('span', { class: 'chip' }, (a.profiles?.nome || nomes.get(a.gerente_id)).split(' ').slice(0, 2).join(' ')) : null,
         (() => { if (!nomes) return null; const p = tagParticipacao(a, nomes); return p ? el('span', { class: 'chip ' + (p.participou ? 'chip-green' : 'chip-orange') }, p.participou ? 'Participou' : 'Não participou') : null; })(),
         meta && el('span', { class: 'text-xs text-fg-muted truncate' }, meta),

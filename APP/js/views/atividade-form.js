@@ -606,6 +606,10 @@ export async function atividadeFormView(params, app) {
         name: 'imobiliaria', items: getScopedImobiliarias(), value: initial?.imobiliaria,
         required: true, allowAdd: true, onAdd: addImobiliaria,
       }), { required: true }),
+      field('Local do check-in', creatableSelect({
+        name: 'local_visita', items: state.locaisVisita, value: initial?.local_visita,
+        required: true, allowAdd: true, onAdd: addLocalVisita,
+      }), { required: true, help: 'Onde foi o check-in. Você pode adicionar um novo local se não estiver na lista' }),
       field('Motivo da visita', motivoSel, { required: true }),
       treinamentoBox,
       field('Observações', obsEl),
@@ -900,7 +904,9 @@ export async function atividadeFormView(params, app) {
         }
         payload.imobiliaria = (fd.get('imobiliaria') || '').toString().trim();
         payload.motivo_visita = (fd.get('motivo_visita') || '').toString().trim();
+        payload.local_visita = (fd.get('local_visita') || '').toString().trim();
         if (!payload.imobiliaria) throw new Error('Imobiliária é obrigatória');
+        if (!payload.local_visita) throw new Error('Local do check-in é obrigatório');
         if (!payload.motivo_visita) throw new Error('Motivo da visita é obrigatório');
         // Campos extras de treinamento (quando motivo = "Treinamento")
         const trei = form._treinamentoData ? form._treinamentoData() : {};

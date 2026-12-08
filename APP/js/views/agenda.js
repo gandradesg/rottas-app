@@ -122,7 +122,33 @@ function startOfWeekDate(d) {
   x.setDate(x.getDate() - x.getDay());
   return x;
 }
+// Modo "Período" (De → Até): o intervalo escolhido vive em { de, ate } (ISO dia).
+const _isoDia = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const _deIso = (x) => { const [y, m, d] = String(x).split('-').map(Number); return new Date(y, m - 1, d); };
+function perPadrao() {
+  const h = new Date();
+  return { de: _isoDia(new Date(h.getFullYear(), h.getMonth(), 1)), ate: _isoDia(new Date(h.getFullYear(), h.getMonth() + 1, 0)) };
+}
+function perIni(per) { return _deIso(per.de); }
+function perFim(per) { const x = _deIso(per.ate); x.setHours(23, 59, 59, 999); return x; }
+function barraPeriodo(per, aoMudar) {
+  const de = el('input', { type: 'date', class: 'input', value: per.de });
+  const ate = el('input', { type: 'date', class: 'input', value: per.ate });
+  const aviso = el('div', { class: 'text-xs text-danger hidden' }, 'A data "Até" precisa ser igual ou depois da data "De".');
+  const aplicar = () => {
+    if (!de.value || !ate.value) return;
+    if (ate.value < de.value) { aviso.classList.remove('hidden'); return; }
+    aviso.classList.add('hidden');
+    per.de = de.value; per.ate = ate.value; aoMudar();
+  };
+  de.addEventListener('change', aplicar); ate.addEventListener('change', aplicar);
+  const campo = (r, i) => el('label', { class: 'flex flex-col gap-0.5' },
+    el('span', { class: 'text-[11px] font-semibold text-fg-muted uppercase tracking-wider' }, r), i);
+  return el('div', { class: 'flex flex-col gap-1' }, el('div', { class: 'grid grid-cols-2 gap-2' }, campo('De', de), campo('Até', ate)), aviso);
+}
+
 function periodBounds(mode, cursor) {
+  if (mode === 'periodo') return { start: new Date(0), end: new Date(8.64e15), label: 'do período' };
   if (mode === 'dia') {
     const start = new Date(cursor); start.setHours(0,0,0,0);
     const end = new Date(start); end.setDate(end.getDate() + 1);
@@ -143,17 +169,21 @@ function computePeriodStats(items, mode, cursor) {
     const d = new Date(it.data_prevista);
     return d >= start && d < end;
   });
-  const total  = wk.length;
-  const concl  = wk.filter(x => x.status === 'realizado').length;
-  const canc   = wk.filter(x => x.status === 'cancelado').length;
-  const remarc = wk.filter(x => x.remarcada).length;
+  // "Fora da agenda" (registrado sem estar planejado) fica FORA das %:
+  // a performance mede o que foi planejado.
+  const fora = wk.filter(x => x.fora_da_agenda && x.status !== 'cancelado').length;
+  const plan = wk.filter(x => !x.fora_da_agenda);
+  const total  = plan.length;
+  const concl  = plan.filter(x => x.status === 'realizado').length;
+  const canc   = plan.filter(x => x.status === 'cancelado').length;
+  const remarc = plan.filter(x => x.remarcada).length;
   // Pendentes = tudo que ainda não aconteceu nem foi cancelado (inclui 'adiado').
   const pend = Math.max(0, total - concl - canc);
   const pct = n => total ? Math.round((n / total) * 100) : 0;
   const pctConcl = pct(concl), pctCanc = pct(canc);
   // Fecha a conta em 100% (Pendentes + Concluídas + Canceladas), sem erro de arredondamento.
   const pctPend = total ? Math.max(0, 100 - pctConcl - pctCanc) : 0;
-  return { total, concl, canc, pend, remarc, pctConcl, pctCanc, pctPend, pctRemarc: pct(remarc), label };
+  return { total, concl, canc, pend, remarc, fora, pctConcl, pctCanc, pctPend, pctRemarc: pct(remarc), label };
 }
 function renderPeriodStats(box, items, mode, cursor) {
   const s = computePeriodStats(items, mode, cursor);
@@ -192,6 +222,14 @@ function renderPeriodStats(box, items, mode, cursor) {
           el('span', { style: { color: '#F59E0B' } }, '↻'), 'Remarcadas'),
         el('div', { class: 'text-[10px] text-fg-subtle' }, `${s.pctRemarc}%`),
       ),
+      el('div', {
+        class: 'flex flex-col items-center justify-center text-center px-1 py-2 rounded-xl',
+        style: { flex: '1', background: '#8B5CF614' },
+        title: 'Registradas sem estar na agenda (espontâneas)',
+      },
+        el('div', { class: 'text-xl font-extrabold leading-none', style: { color: '#8B5CF6' } }, String(s.fora)),
+        el('div', { class: 'text-[10px] font-semibold uppercase tracking-wide text-fg-muted mt-1' }, 'Fora da agenda'),
+      ),
     ),
   ));
 }
@@ -210,6 +248,7 @@ async function agendaGerenteView(app) {
   const today = new Date(); today.setHours(0,0,0,0);
   let mode = localStorage.getItem('agenda-mode') || 'mes'; // 'dia' | 'semana' | 'mes'
   let cursor = new Date(today); // dia/semana/mês de referência
+  const per = perPadrao();         // modo "Período" (De → Até)
   let allItems = []; // Cache de agendamentos
 
   const content = el('div', { class: 'flex flex-col gap-3' });
@@ -344,8 +383,8 @@ async function agendaGerenteView(app) {
     let q = supabase
       .from('agendamentos')
       .select('*, profiles!agendamentos_gerente_id_fkey(nome, role)')
-      .gte('data_prevista', from.toISOString())
-      .lte('data_prevista', to.toISOString())
+      .gte('data_prevista', (mode === 'periodo' ? perIni(per) : from).toISOString())
+      .lte('data_prevista', (mode === 'periodo' ? perFim(per) : to).toISOString())
       .order('data_prevista', { ascending: true });
     // Esconde só as contas de TESTE. Precisa incluir teste=null E teste=false
     // (o .neq('teste',true) sozinho descarta linhas NULL no Postgres — bug que
@@ -386,13 +425,15 @@ async function agendaGerenteView(app) {
       { id: 'dia',    label: 'Dia' },
       { id: 'semana', label: 'Semana' },
       { id: 'mes',    label: 'Mês' },
+      { id: 'periodo', label: 'Período' },
     ].forEach(m => {
       modes.appendChild(el('button', {
         class: 'btn btn-sm flex-1 ' + (mode === m.id ? 'btn-primary' : 'btn-ghost'),
-        onclick: () => { mode = m.id; localStorage.setItem('agenda-mode', m.id); render(); }
+        onclick: () => { const antes = mode; mode = m.id; localStorage.setItem('agenda-mode', m.id); if (antes === 'periodo' || m.id === 'periodo') loadItems(); else render(); }
       }, m.label));
     });
     toolbar.appendChild(modes);
+    if (mode === 'periodo') { toolbar.appendChild(barraPeriodo(per, () => loadItems())); return; }
 
     // Linha 2: navegação
     const nav = el('div', { class: 'flex items-center gap-2' });
@@ -440,6 +481,20 @@ async function agendaGerenteView(app) {
     if (mode === 'dia')    renderDay();
     if (mode === 'semana') renderWeek();
     if (mode === 'mes')    renderMonth();
+    if (mode === 'periodo') {
+      const dias = new Map();
+      [...allItems].sort((a, b) => new Date(a.data_prevista) - new Date(b.data_prevista)).forEach(it => {
+        const k = new Date(it.data_prevista).toDateString();
+        if (!dias.has(k)) dias.set(k, []);
+        dias.get(k).push(it);
+      });
+      if (!dias.size) cal.appendChild(el('div', { class: 'card p-6 text-center text-sm text-fg-muted' }, 'Nada na agenda neste período.'));
+      dias.forEach((its, k) => {
+        cal.appendChild(el('div', { class: 'text-xs font-bold uppercase tracking-wider text-fg-subtle mt-3 mb-1' },
+          new Date(k).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }) + ` · ${its.length}`));
+        its.forEach(it => cal.appendChild(itemCard(it)));
+      });
+    }
   }
 
   function itemsOnDay(date) {
@@ -713,6 +768,7 @@ async function agendaGerenteView(app) {
           item.remarcada && el('span', { class: 'chip chip-yellow text-[10px]' },
             '↻ Remarcada' + (item.remarcacoes > 1 ? ` ${item.remarcacoes}x` : '')),
           item.recorrencia_freq && el('span', { class: 'chip chip-blue text-[10px]' }, '🔁 Recorrente'),
+          item.fora_da_agenda && el('span', { class: 'chip chip-gray text-[10px]', title: 'Registrada sem estar na agenda' }, '⚡ Fora da agenda'),
           respChip,
         ),
         el('div', { class: 'text-xs text-fg-muted mt-0.5' },
@@ -807,6 +863,7 @@ async function agendaGestorView(app) {
   const today = new Date(); today.setHours(0,0,0,0);
   let mode = localStorage.getItem('agenda-mode-gestor') || 'mes';
   let cursor = new Date(today);
+  const per = perPadrao();         // modo "Período" (De → Até)
   const filters = { gerentes: new Set(), tipo: 'todos', status: 'todos' };   // gerentes vazio = todos
   let allItems = [];
 
@@ -931,8 +988,8 @@ async function agendaGestorView(app) {
     let q = supabase
       .from('agendamentos')
       .select('*, profiles!agendamentos_gerente_id_fkey(nome)')
-      .gte('data_prevista', from.toISOString())
-      .lte('data_prevista', to.toISOString())
+      .gte('data_prevista', (mode === 'periodo' ? perIni(per) : from).toISOString())
+      .lte('data_prevista', (mode === 'periodo' ? perFim(per) : to).toISOString())
       .order('data_prevista', { ascending: true });
     if (!state.profile?.conta_teste) q = q.or('teste.is.null,teste.eq.false'); // esconde só teste (null-safe)
     if (filters.status !== 'todos') q = q.eq('status', filters.status);
@@ -962,13 +1019,15 @@ async function agendaGestorView(app) {
       { id: 'dia',    label: 'Dia' },
       { id: 'semana', label: 'Semana' },
       { id: 'mes',    label: 'Mês' },
+      { id: 'periodo', label: 'Período' },
     ].forEach(m => {
       modes.appendChild(el('button', {
         class: 'btn btn-sm flex-1 ' + (mode === m.id ? 'btn-primary' : 'btn-ghost'),
-        onclick: () => { mode = m.id; localStorage.setItem('agenda-mode-gestor', m.id); render(); }
+        onclick: () => { const antes = mode; mode = m.id; localStorage.setItem('agenda-mode-gestor', m.id); if (antes === 'periodo' || m.id === 'periodo') reload(); else render(); }
       }, m.label));
     });
     toolbar.appendChild(modes);
+    if (mode === 'periodo') { toolbar.appendChild(barraPeriodo(per, () => reload())); return; }
 
     const nav = el('div', { class: 'flex items-center gap-2' });
     nav.appendChild(el('button', { class: 'btn btn-ghost btn-sm px-2',
@@ -1006,6 +1065,20 @@ async function agendaGestorView(app) {
     if (mode === 'dia')    renderDay();
     if (mode === 'semana') renderWeek();
     if (mode === 'mes')    renderMonth();
+    if (mode === 'periodo') {
+      const dias = new Map();
+      [...allItems].sort((a, b) => new Date(a.data_prevista) - new Date(b.data_prevista)).forEach(it => {
+        const k = new Date(it.data_prevista).toDateString();
+        if (!dias.has(k)) dias.set(k, []);
+        dias.get(k).push(it);
+      });
+      if (!dias.size) cal.appendChild(el('div', { class: 'card p-6 text-center text-sm text-fg-muted' }, 'Nada na agenda neste período.'));
+      dias.forEach((its, k) => {
+        cal.appendChild(el('div', { class: 'text-xs font-bold uppercase tracking-wider text-fg-subtle mt-3 mb-1' },
+          new Date(k).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }) + ` · ${its.length}`));
+        its.forEach(it => cal.appendChild(itemCard(it)));
+      });
+    }
   }
 
   function renderDay() {
@@ -1109,6 +1182,7 @@ async function agendaGestorView(app) {
             el('span', { class: `chip ${status.chip}` }, status.icon, ' ', status.label),
             item.remarcada && el('span', { class: 'chip chip-yellow text-[10px]' },
               '↻ Remarcada' + (item.remarcacoes > 1 ? ` ${item.remarcacoes}x` : '')),
+            item.fora_da_agenda && el('span', { class: 'chip chip-gray text-[10px]', title: 'Registrada sem estar na agenda' }, '⚡ Fora da agenda'),
           ),
           el('div', { class: 'text-xs text-fg-muted mt-0.5' },
             fmt.time(item.data_prevista), item.data_fim ? '–' + fmt.time(item.data_fim) : '', ' · ', tipo.label,

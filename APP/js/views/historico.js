@@ -298,6 +298,7 @@ function historyRow(a, nomes) {
   const numTag = a.numero_sequencial ? `#${a.numero_sequencial} ` : '';
   let title = '';
   let chips = [{ label: t.label, cls: a.tipo === 'checkin' ? 'chip-blue' : a.tipo === 'atendimento' ? 'chip-purple' : a.tipo === 'proposta' ? (a.reserva ? 'chip-green' : 'chip-yellow') : a.tipo === 'outro' ? 'chip-gray' : 'chip-green' }];
+  if (a.fora_da_agenda) chips.push({ label: '⚡ Fora da agenda', cls: 'chip-gray' });
   let lines = [];
 
   switch (a.tipo) {
